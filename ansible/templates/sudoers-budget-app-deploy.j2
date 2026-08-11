@@ -1,1 +1,0 @@
-{{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/docker compose --env-file {{ app_dir }}/release.env -f {{ app_dir }}/compose.yaml pull, /usr/bin/docker compose --env-file {{ app_dir }}/release.env -f {{ app_dir }}/compose.yaml up -d --remove-orphans

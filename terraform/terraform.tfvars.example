@@ -1,0 +1,32 @@
+# Copy to terraform.tfvars and fill in real values.
+# terraform.tfvars is gitignored — it stays on your machine.
+#
+# The API token is NOT set here. Export it instead:
+#   export DIGITALOCEAN_TOKEN="dop_v1_..."
+
+droplet_name = "ubuntu-1vcpu-1gb-1"
+
+# Region of the EXISTING Droplet — do not guess. Look it up:
+#   doctl compute droplet list --format Name,Region
+region = "REPLACE_WITH_CURRENT_REGION"
+
+size = "s-1vcpu-1gb"
+
+# For import, must match the image the existing Droplet was created from
+# (see IMPORT_EXISTING.md). For a fresh server, e.g. "ubuntu-24-04-x64".
+ubuntu_image = "REPLACE_WITH_CURRENT_IMAGE_SLUG"
+
+domain_name = "leonid98.eu"
+
+# Name and content of your personal admin key as registered in DigitalOcean.
+#   doctl compute ssh-key list
+# The public key is safe to paste here (it is not a secret), typically the
+# contents of ~/.ssh/id_ed25519.pub.
+admin_ssh_key_name   = "REPLACE_WITH_DO_SSH_KEY_NAME"
+admin_ssh_public_key = "ssh-ed25519 AAAA...REPLACE_ME... you@your-machine"
+
+# Keep SSH broadly reachable while GitHub-hosted Actions deploy over SSH.
+# ssh_source_addresses = ["0.0.0.0/0", "::/0"]
+
+# Set to match the existing Droplet when importing.
+# droplet_monitoring = true

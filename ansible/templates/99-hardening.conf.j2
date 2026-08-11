@@ -1,0 +1,16 @@
+# Managed by Ansible (ansible/templates/99-hardening.conf.j2) — do not edit on the server.
+#
+# Root must not SSH in directly; administration goes through
+# `ssh {{ admin_user }}@server` + `sudo -i`. Password logins are disabled
+# entirely — keys only.
+#
+# NOTE: sshd uses first-match-wins and Ubuntu includes sshd_config.d/*.conf
+# in lexical order, so an earlier drop-in (e.g. 50-cloud-init.conf) could
+# shadow values set here. Verify the EFFECTIVE config after applying:
+#   sudo sshd -T | grep -Ei 'permitrootlogin|passwordauthentication|allowusers'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+
+AllowUsers {{ ssh_allowed_users | join(' ') }}

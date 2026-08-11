@@ -1,0 +1,28 @@
+# Managed by Ansible (ansible/templates/compose.yaml.j2) — do not edit on the server.
+#
+# The release is selected by IMAGE_TAG in release.env, written by the
+# deployment pipeline. `latest` is deliberately never used; compose refuses
+# to run without an explicit tag.
+services:
+  app:
+    image: {{ app_image }}:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    # Deliberately NO `ports:` here — the app listens on 8000 only inside
+    # the private compose network. Caddy is the sole public entry point.
+
+  caddy:
+    image: {{ caddy_image }}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # /data holds Caddy's TLS certificates and ACME account state —
+      # losing it forces certificate re-issuance (and risks rate limits).
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

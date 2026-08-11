@@ -1,0 +1,232 @@
+---
+# Host configuration for the budget-app server.
+#
+# Task ordering is security-critical. The play transitions a fresh Droplet
+# from "root SSH with the admin's personal key" to "leonid (sudo) + deploy
+# (restricted), root SSH disabled". SSH hardening is deliberately the LAST
+# step, and its reload only happens after `sshd -t` validates the complete
+# configuration — root access is never cut off before a working replacement
+# administrator identity exists.
+#
+# Idempotent: re-running against a correct host reports no changes.
+
+- name: Configure budget-app host
+  hosts: web
+  become: true
+
+  handlers:
+    - name: Import shared handlers
+      ansible.builtin.import_tasks: handlers/main.yml
+
+  tasks:
+    # ------------------------------------------------------------------
+    # Lockout safety pre-flight
+    #
+    # Password SSH is disabled, but sudo for the admin user still asks for
+    # a password. If the account were created with a locked password (the
+    # default when none is set), sudo would be impossible and disabling
+    # root SSH would lock us out of administration. Refuse to proceed
+    # unless a usable password exists or a hash was provided.
+    # ------------------------------------------------------------------
+    - name: Check whether the admin user already has a usable password
+      ansible.builtin.command: passwd -S {{ admin_user }}
+      register: admin_password_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to continue without a usable sudo password for the admin user
+      ansible.builtin.assert:
+        that:
+          - >-
+            admin_password_hash | length > 0 or
+            (admin_password_status.rc == 0 and
+             admin_password_status.stdout.split()[1] == 'P')
+        fail_msg: >-
+          {{ admin_user }} has no usable password and admin_password_hash is
+          empty. sudo would permanently prompt for a password that does not
+          exist, and this play disables root SSH. Generate a hash with
+          `openssl passwd -6` and pass it via a gitignored vars file:
+          ansible-playbook site.yml -e @secrets.local.yml   (see README).
+        success_msg: Admin sudo password is available.
+
+    # ------------------------------------------------------------------
+    # Human administrator: leonid
+    # ------------------------------------------------------------------
+    - name: Create admin user
+      ansible.builtin.user:
+        name: "{{ admin_user }}"
+        shell: /bin/bash
+        groups: [sudo]
+        append: true
+        password: "{{ admin_password_hash if admin_password_hash | length > 0 else omit }}"
+
+    - name: Install admin authorized key
+      ansible.posix.authorized_key:
+        user: "{{ admin_user }}"
+        key: "{{ lookup('ansible.builtin.file', admin_public_key_file) }}"
+        state: present
+        manage_dir: true # creates ~/.ssh 0700, authorized_keys 0600
+
+    # ------------------------------------------------------------------
+    # Deployment account: deploy (GitHub Actions only)
+    #
+    # groups: [] with append: false keeps the account out of ALL secondary
+    # groups — in particular sudo and docker. Membership in the docker
+    # group is root-equivalent; deploy gets two exact sudo commands
+    # instead (see the sudoers template).
+    # ------------------------------------------------------------------
+    - name: Create deploy user
+      ansible.builtin.user:
+        name: "{{ deploy_user }}"
+        shell: /bin/bash
+        groups: []
+        append: false
+
+    - name: Install deploy authorized key (restricted)
+      ansible.posix.authorized_key:
+        user: "{{ deploy_user }}"
+        key: "{{ lookup('ansible.builtin.file', deploy_public_key_file) }}"
+        # OpenSSH "restrict": disables PTY allocation, agent/port/X11
+        # forwarding and other extras — command execution only.
+        key_options: restrict
+        state: present
+        manage_dir: true
+
+    # ------------------------------------------------------------------
+    # Docker Engine from Docker's official Ubuntu repository
+    # ------------------------------------------------------------------
+    - name: Install prerequisites for Docker's apt repository
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure apt keyring directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Docker's apt signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    # apt_repository (not the newer deb822_repository) on purpose: it writes
+    # the classic docker.list layout from Docker's own install docs, and it
+    # recognises an equivalent repo line already present on the manually
+    # configured server instead of adding a duplicate source. It is
+    # deprecated in ansible-core 2.21 (removal in 2.25) — revisit then.
+    - name: Configure Docker's apt repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ docker_arch_map[ansible_architecture] }}
+          signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/ubuntu
+          {{ ansible_distribution_release }} stable
+        filename: docker
+        state: present
+
+    - name: Install Docker Engine, CLI, containerd and the Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Enable and start the Docker daemon
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    # ------------------------------------------------------------------
+    # Application runtime configuration (/srv/budget-app)
+    #
+    # Root-owned on purpose: the deploy account must not be able to alter
+    # WHAT runs (compose.yaml, Caddyfile), only WHICH release runs
+    # (release.env). Containers themselves are started by the deployment
+    # pipeline via the two allowed sudo commands — intentionally not a
+    # systemd service and not started by Ansible.
+    # ------------------------------------------------------------------
+    - name: Create application directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Docker Compose definition
+      ansible.builtin.template:
+        src: templates/compose.yaml.j2
+        dest: "{{ app_dir }}/compose.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install Caddyfile
+      ansible.builtin.template:
+        src: templates/Caddyfile.j2
+        dest: "{{ app_dir }}/Caddyfile"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # release.env selects the running release (IMAGE_TAG=...) and is owned
+    # by the deployment pipeline, so Ansible must never overwrite it
+    # (force: false). It is pre-created empty because the directory is
+    # root-owned and deploy could not create the file itself; deploy can
+    # rewrite the file's CONTENT because it owns the file. Until the first
+    # deployment writes a real tag, `docker compose` fails fast with
+    # "IMAGE_TAG is required" — expected on a brand-new server.
+    - name: Ensure release.env exists and is writable by the deploy user
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ app_dir }}/release.env"
+        force: false
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+
+    # ------------------------------------------------------------------
+    # Restricted deployment sudo policy
+    # visudo validates the rendered file before it is installed; a syntax
+    # error can otherwise break sudo system-wide.
+    # ------------------------------------------------------------------
+    - name: Install deploy sudoers policy
+      ansible.builtin.template:
+        src: templates/sudoers-budget-app-deploy.j2
+        dest: /etc/sudoers.d/budget-app-deploy
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    # ------------------------------------------------------------------
+    # SSH hardening — LAST, after every replacement identity is in place.
+    # The fragment is syntax-checked before install; the handler chain
+    # then validates the complete merged config (`sshd -t`) and only
+    # reloads sshd if validation passes.
+    # ------------------------------------------------------------------
+    - name: Install SSH hardening drop-in
+      ansible.builtin.template:
+        src: templates/99-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/99-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Validate sshd configuration

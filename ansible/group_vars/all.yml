@@ -1,0 +1,12 @@
+domain_name: leonid98.eu
+app_image: ghcr.io/leonid-98/budget-app
+app_dir: /srv/budget-app
+deploy_user: deploy
+
+# Read from the Ansible controller (your laptop), not from the server.
+deploy_public_key_file: "~/.ssh/github_actions_deploy.pub"
+
+# Docker's official Ubuntu repository architecture names differ from Ansible facts.
+docker_arch_map:
+  x86_64: amd64
+  aarch64: arm64

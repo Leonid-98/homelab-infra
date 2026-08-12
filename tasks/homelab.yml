@@ -22,6 +22,86 @@
     owner: root
     group: root
     mode: "0644"
+  notify: restart caddy
+
+- name: Verify Google OAuth variables are configured
+  ansible.builtin.assert:
+    that:
+      - google_oauth_client_id | length > 0
+      - oauth2_proxy_allowed_emails | length > 0
+    fail_msg: >-
+      Set google_oauth_client_id and oauth2_proxy_allowed_emails in
+      group_vars/all.yml before running this playbook. See the README section
+      "Google OAuth for budget.leonid98.eu".
+
+- name: Create oauth2-proxy configuration directory
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/oauth2-proxy/config"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create oauth2-proxy secrets directory
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/oauth2-proxy/secrets"
+    state: directory
+    owner: root
+    group: "{{ oauth2_proxy_uid }}"
+    mode: "0750"
+
+- name: Install oauth2-proxy configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/oauth2-proxy.cfg.j2"
+    dest: "{{ homelab_dir }}/oauth2-proxy/config/oauth2-proxy.cfg"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart oauth2-proxy
+
+- name: Install authenticated email allowlist
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/allowed-emails.txt.j2"
+    dest: "{{ homelab_dir }}/oauth2-proxy/config/allowed-emails.txt"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart oauth2-proxy
+
+# The Google client secret is placed manually and must never be in Git,
+# so Ansible only pre-creates an empty file (same pattern as .env).
+- name: Create Google client secret file if missing
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ homelab_dir }}/oauth2-proxy/secrets/google_client_secret"
+    owner: root
+    group: "{{ oauth2_proxy_uid }}"
+    mode: "0640"
+    force: false
+
+- name: Enforce Google client secret ownership and permissions
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/oauth2-proxy/secrets/google_client_secret"
+    owner: root
+    group: "{{ oauth2_proxy_uid }}"
+    mode: "0640"
+
+- name: Generate session cookie secret if missing
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 037
+    secret="$(openssl rand -base64 32 | tr -- '+/' '-_')"
+    printf '%s' "$secret" > "{{ homelab_dir }}/oauth2-proxy/secrets/cookie_secret"
+  args:
+    creates: "{{ homelab_dir }}/oauth2-proxy/secrets/cookie_secret"
+    executable: /bin/bash
+
+- name: Enforce cookie secret ownership and permissions
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/oauth2-proxy/secrets/cookie_secret"
+    owner: root
+    group: "{{ oauth2_proxy_uid }}"
+    mode: "0640"
 
 - name: Create initial release environment if missing
   ansible.builtin.copy:

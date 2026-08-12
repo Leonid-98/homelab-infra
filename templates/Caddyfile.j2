@@ -1,3 +1,33 @@
 {{ domain }}, www.{{ domain }} {
     reverse_proxy budget:8000
 }
+
+{{ budget_domain }} {
+    # oauth2-proxy's own endpoints (sign_in, callback, sign_out, ...) must be
+    # reachable without authentication.
+    handle /oauth2/* {
+        reverse_proxy oauth2-proxy:4180 {
+            # oauth2-proxy needs X-Real-IP and X-Forwarded-{Proto,Host,Uri};
+            # reverse_proxy sets X-Forwarded-{For,Proto,Host} by itself.
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Uri {uri}
+        }
+    }
+
+    # Everything else on this hostname is private by default.
+    handle {
+        forward_auth oauth2-proxy:4180 {
+            uri /oauth2/auth
+            header_up X-Real-IP {remote_host}
+
+            # Unauthenticated requests go to Google sign-in and come back to
+            # the originally requested URL.
+            @unauthorized status 401
+            handle_response @unauthorized {
+                redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
+            }
+        }
+
+        reverse_proxy budget:8000
+    }
+}

@@ -9,7 +9,8 @@ It manages only what is currently used on the VM:
 - SSH hardening
 - Docker Engine + Docker Compose plugin
 - `/srv/homelab`
-- Caddy + `budget` Compose services
+- Caddy + `budget` + `oauth2-proxy` Compose services
+- Google OAuth protection for `budget.leonid98.eu`
 - existing Caddy Docker volumes
 - root-owned generic `deploy-app` command used by application CI
 - restricted `sudoers` access to that deployment command
@@ -37,6 +38,8 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 ├── templates/
 │   ├── compose.yaml.j2
 │   ├── Caddyfile.j2
+│   ├── oauth2-proxy.cfg.j2
+│   ├── allowed-emails.txt.j2
 │   ├── deploy-app.j2
 │   ├── homelab-deploy.sudoers.j2
 │   └── sshd-hardening.conf.j2
@@ -72,6 +75,7 @@ Before using Ansible, create the DigitalOcean VM and configure the external netw
 
 - DNS: `leonid98.eu` A record -> Droplet IP
 - DNS: `www` CNAME -> `leonid98.eu`
+- DNS: `budget` CNAME -> `leonid98.eu` (or an A record to the Droplet IP)
 - DigitalOcean Cloud Firewall inbound: TCP 22, 80, 443 only
 - verify and add the new VM SSH host key to your local `known_hosts`
 
@@ -131,6 +135,76 @@ sudo -n /usr/local/sbin/deploy-app budget v0.1.0
 `deploy-app` derives `BUDGET_TAG` from the service name, validates the service/tag, requires the matching `*_TAG` variable to already exist in the root-managed `.env`, locks concurrent deployments, pulls only that service, atomically updates only its tag, and recreates only that service.
 
 Adding a future app such as `blog` requires its Compose service and a root-managed `BLOG_TAG=...` entry in `.env`; the deployment script itself does not need another app-specific branch. Infrastructure services without a corresponding `*_TAG` entry cannot be deployed through this command.
+
+## Google OAuth for budget.leonid98.eu
+
+`leonid98.eu` and `www.leonid98.eu` stay public. The whole `budget.leonid98.eu`
+hostname is private by default: Caddy routes `/oauth2/*` to `oauth2-proxy` and
+runs `forward_auth` against `oauth2-proxy:4180/oauth2/auth` for everything
+else. Unauthenticated requests are redirected to
+`/oauth2/sign_in?rd=<original URL>` (which sends the browser straight to
+Google), and authenticated requests are proxied to `budget:8000`. Only Caddy
+publishes host ports; `budget` and `oauth2-proxy` are reachable solely on the
+Compose network. Authorization is the explicit allowlist in
+`oauth2_proxy_allowed_emails`, not a Google Workspace domain.
+
+### One-time Google Cloud setup (manual)
+
+1. In Google Cloud Console, create/configure a **Google Auth Platform**
+   application for the project.
+2. Use an **External** audience.
+3. Create an OAuth client of type **Web application**.
+4. Configure it with:
+   - Authorized JavaScript origin: `https://budget.leonid98.eu`
+   - Authorized redirect URI: `https://budget.leonid98.eu/oauth2/callback`
+5. Note the **Client ID** and **Client Secret**.
+6. While the OAuth app is in **Testing** mode, every allowed account must also
+   be added as a Google **test user**, or Google refuses the login before
+   oauth2-proxy ever sees it.
+7. The Client Secret goes only on the server (below), never into Git.
+
+### Repo-side configuration
+
+Set in `group_vars/all.yml`:
+
+```yaml
+google_oauth_client_id: "<client id>.apps.googleusercontent.com"
+oauth2_proxy_allowed_emails:
+  - you@example.com
+```
+
+The playbook refuses to run while either value is empty, so a fresh checkout
+cannot overwrite a working server config with a blank one.
+
+### Server-side state
+
+Ansible manages this layout:
+
+```text
+/srv/homelab/oauth2-proxy/
+├── config/                       root:root  0755
+│   ├── oauth2-proxy.cfg          root:root  0644 (templated)
+│   └── allowed-emails.txt        root:root  0644 (templated)
+└── secrets/                      root:65532 0750
+    ├── google_client_secret      root:65532 0640 (manual content)
+    └── cookie_secret             root:65532 0640 (generated once)
+```
+
+`65532` is the uid/gid of the distroless `nonroot` user the pinned
+oauth2-proxy image runs as; the container can read the secrets while
+unprivileged host users cannot. The cookie secret is generated on the server
+(32 random bytes, base64) only if the file is missing. The Google client
+secret file is pre-created empty (same pattern as `.env`); put the real value
+in place manually:
+
+```bash
+printf '%s' '<client secret>' | sudo tee /srv/homelab/oauth2-proxy/secrets/google_client_secret > /dev/null
+sudo docker compose -f /srv/homelab/compose.yaml restart oauth2-proxy
+```
+
+A subsequent Ansible run re-enforces ownership/permissions and never
+overwrites the content. oauth2-proxy will crash-loop on a fresh VM until the
+client secret is populated; that is expected and harmless.
 
 ## Existing Caddy volumes
 

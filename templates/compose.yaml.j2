@@ -5,6 +5,18 @@ services:
     image: ghcr.io/leonid-98/budget-app:${BUDGET_TAG:?BUDGET_TAG is required}
     restart: unless-stopped
 
+  oauth2-proxy:
+    image: {{ oauth2_proxy_image }}
+    restart: unless-stopped
+    # Same uid/gid the distroless image already runs as; pinned here so the
+    # root:{{ oauth2_proxy_uid }} secret files stay readable if the image
+    # default ever changes.
+    user: "{{ oauth2_proxy_uid }}:{{ oauth2_proxy_uid }}"
+    command: ["--config=/etc/oauth2-proxy/config/oauth2-proxy.cfg"]
+    volumes:
+      - ./oauth2-proxy/config:/etc/oauth2-proxy/config:ro
+      - ./oauth2-proxy/secrets:/etc/oauth2-proxy/secrets:ro
+
   caddy:
     image: caddy:2
     restart: unless-stopped

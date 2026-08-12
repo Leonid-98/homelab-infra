@@ -15,6 +15,26 @@
         state: reloaded
       listen: reload ssh
 
+    - name: Restart Caddy
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_dir }}"
+        files:
+          - compose.yaml
+        state: restarted
+        services:
+          - caddy
+      listen: restart caddy
+
+    - name: Restart oauth2-proxy
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_dir }}"
+        files:
+          - compose.yaml
+        state: restarted
+        services:
+          - oauth2-proxy
+      listen: restart oauth2-proxy
+
   tasks:
     - name: Configure users and SSH keys
       ansible.builtin.import_tasks: ../tasks/users.yml

@@ -3,6 +3,7 @@ deploy_user: deploy
 
 homelab_dir: /srv/homelab
 domain: leonid98.eu
+budget_domain: "budget.{{ domain }}"
 
 # Used only when /srv/homelab/.env does not exist yet.
 # CI owns this value after the first deployment.
@@ -12,3 +13,18 @@ budget_bootstrap_tag: v0.0.1
 # reuses the existing Caddy TLS/certificate state.
 caddy_data_volume: budget-app_caddy_data
 caddy_config_volume: budget-app_caddy_config
+
+# Google OAuth in front of budget.leonid98.eu.
+oauth2_proxy_image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.3
+# The pinned image is distroless "nonroot" (uid/gid 65532). Compose runs the
+# container as this uid and secret files are root:65532 mode 0640, so the
+# container can read them while unprivileged host users cannot.
+oauth2_proxy_uid: 65532
+
+# OAuth client ID of the budget web client in Google Cloud Console. The
+# client ID is not a secret; the client secret lives only on the server in
+# /srv/homelab/oauth2-proxy/secrets/google_client_secret, never in Git.
+google_oauth_client_id: ""
+
+# Google accounts allowed to open budget.leonid98.eu, one address per entry.
+oauth2_proxy_allowed_emails: []

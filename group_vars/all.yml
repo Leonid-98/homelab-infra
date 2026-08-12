@@ -1,0 +1,14 @@
+admin_user: leonid
+deploy_user: deploy
+
+homelab_dir: /srv/homelab
+domain: leonid98.eu
+
+# Used only when /srv/homelab/.env does not exist yet.
+# CI owns this value after the first deployment.
+budget_bootstrap_tag: v0.0.1
+
+# Historical volume names are kept so applying Ansible to the current server
+# reuses the existing Caddy TLS/certificate state.
+caddy_data_volume: budget-app_caddy_data
+caddy_config_volume: budget-app_caddy_config

@@ -1,0 +1,29 @@
+---
+- name: Configure homelab server
+  hosts: homelab
+  become: true
+
+  handlers:
+    - name: Validate SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+      listen: reload ssh
+
+    - name: Reload SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
+      listen: reload ssh
+
+  tasks:
+    - name: Configure users and SSH keys
+      ansible.builtin.import_tasks: ../tasks/users.yml
+
+    - name: Install Docker Engine
+      ansible.builtin.import_tasks: ../tasks/docker.yml
+
+    - name: Configure homelab Compose project
+      ansible.builtin.import_tasks: ../tasks/homelab.yml
+
+    - name: Harden SSH after replacement users and keys exist
+      ansible.builtin.import_tasks: ../tasks/ssh.yml

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+readonly HOMELAB_DIR="{{ homelab_dir }}"
+readonly COMPOSE_FILE="${HOMELAB_DIR}/compose.yaml"
+readonly ENV_FILE="${HOMELAB_DIR}/.env"
+readonly LOCK_FILE="/run/lock/homelab-deploy.lock"
+
+usage() {
+    echo "Usage: deploy-app <service> <image-tag>" >&2
+    exit 2
+}
+
+[[ $# -eq 2 ]] || usage
+
+SERVICE="$1"
+TAG="$2"
+
+if [[ ! "$SERVICE" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+    echo "Invalid service name: $SERVICE" >&2
+    exit 2
+fi
+
+if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+    echo "Invalid image tag: $TAG" >&2
+    exit 2
+fi
+
+TAG_VAR="${SERVICE^^}"
+TAG_VAR="${TAG_VAR//-/_}_TAG"
+
+if [[ ! -f "$COMPOSE_FILE" ]]; then
+    echo "Missing Compose file: $COMPOSE_FILE" >&2
+    exit 1
+fi
+
+if [[ ! -f "$ENV_FILE" ]]; then
+    echo "Missing environment file: $ENV_FILE" >&2
+    exit 1
+fi
+
+# A root-managed *_TAG entry is the deployment allowlist. Infrastructure
+# services such as Caddy/Authelia have no matching tag entry and cannot be
+# deployed through this command.
+if ! grep -qE "^${TAG_VAR}=" "$ENV_FILE"; then
+    echo "Service is not CI-deployable: $SERVICE" >&2
+    exit 2
+fi
+
+if ! /usr/bin/docker compose -f "$COMPOSE_FILE" config --services | grep -Fxq "$SERVICE"; then
+    echo "Unknown Compose service: $SERVICE" >&2
+    exit 2
+fi
+
+exec 9>"$LOCK_FILE"
+flock -x 9
+
+cd "$HOMELAB_DIR"
+
+echo "Pulling ${SERVICE}:${TAG}"
+env "${TAG_VAR}=${TAG}" \
+    /usr/bin/docker compose -f "$COMPOSE_FILE" pull "$SERVICE"
+
+TMP_FILE="$(mktemp "${HOMELAB_DIR}/.env.tmp.XXXXXX")"
+cleanup() {
+    rm -f "$TMP_FILE"
+}
+trap cleanup EXIT
+
+awk -v key="$TAG_VAR" -v value="$TAG" '
+    $0 ~ "^" key "=" {
+        if (!found) {
+            print key "=" value
+            found = 1
+        }
+        next
+    }
+    { print }
+' "$ENV_FILE" > "$TMP_FILE"
+
+chown root:root "$TMP_FILE"
+chmod 0600 "$TMP_FILE"
+mv "$TMP_FILE" "$ENV_FILE"
+trap - EXIT
+
+echo "Deploying ${SERVICE}:${TAG}"
+/usr/bin/docker compose -f "$COMPOSE_FILE" up -d --no-deps "$SERVICE"

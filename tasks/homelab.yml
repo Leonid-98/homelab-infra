@@ -1,0 +1,80 @@
+---
+- name: Create homelab directory
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install Compose configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/compose.yaml.j2"
+    dest: "{{ homelab_dir }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install Caddy configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/Caddyfile.j2"
+    dest: "{{ homelab_dir }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create initial release environment if missing
+  ansible.builtin.copy:
+    content: "BUDGET_TAG={{ budget_bootstrap_tag }}\n"
+    dest: "{{ homelab_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+
+- name: Enforce release environment ownership and permissions
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install generic application deployment command
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/deploy-app.j2"
+    dest: /usr/local/sbin/deploy-app
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure existing Caddy data volume exists
+  community.docker.docker_volume:
+    name: "{{ caddy_data_volume }}"
+    state: present
+
+- name: Ensure existing Caddy config volume exists
+  community.docker.docker_volume:
+    name: "{{ caddy_config_volume }}"
+    state: present
+
+- name: Remove legacy budget deployment sudo policy
+  ansible.builtin.file:
+    path: /etc/sudoers.d/budget-app-deploy
+    state: absent
+
+- name: Install restricted deployment sudo policy
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/homelab-deploy.sudoers.j2"
+    dest: /etc/sudoers.d/homelab-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Start homelab Compose project
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_dir }}"
+    files:
+      - compose.yaml
+    state: present
+    pull: missing

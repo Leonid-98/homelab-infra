@@ -1,9 +1,0 @@
-# Managed by Ansible (ansible/templates/Caddyfile.j2) — do not edit on the server.
-#
-# Caddy terminates TLS for both names, redirects HTTP->HTTPS automatically,
-# and proxies to the app container over the private compose network.
-# Certificate issuance/renewal is automatic, but requires that DNS points
-# at this server and that ports 80 and 443 are publicly reachable.
-{{ domain_name }}, www.{{ domain_name }} {
-    reverse_proxy app:8000
-}

@@ -1,0 +1,26 @@
+name: homelab
+
+services:
+  budget:
+    image: ghcr.io/leonid-98/budget-app:${BUDGET_TAG:?BUDGET_TAG is required}
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+    external: true
+    name: {{ caddy_data_volume }}
+
+  caddy_config:
+    external: true
+    name: {{ caddy_config_volume }}

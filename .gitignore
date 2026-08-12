@@ -1,51 +1,12 @@
-# ============================================================
-# Terraform
-# ============================================================
-# Real variable values (may reveal account details). The committed
-# terraform.tfvars.example is the template.
-*.tfvars
-
-# Terraform state contains sensitive infrastructure data (IPs, IDs,
-# sometimes credentials). NEVER commit state.
-*.tfstate
-*.tfstate.*
-.terraform/
-.terraform.tfstate.lock.info
-crash.log
-crash.*.log
-*.tfplan
-
-# NOTE: .terraform.lock.hcl (provider dependency lock file) is
-# intentionally NOT ignored — committing it pins provider versions.
-
-# ============================================================
-# Ansible
-# ============================================================
-# Real inventory (per-user, contains the server address).
 ansible/inventory.ini
 *.retry
-
-# Local, uncommitted variable overrides (e.g. admin_password_hash).
 ansible/secrets.local.yml
-
-# Vault password files, if Ansible Vault is ever introduced (it is
-# deliberately not used today — there is nothing secret to encrypt here).
 .vault_pass*
 *vault-password*
-
-# ============================================================
-# SSH key material — must never live in this repository.
-# Public keys are not secrets, but there is no reason to keep key
-# files of any kind here; ignore both halves defensively.
-# ============================================================
 id_rsa*
 id_ecdsa*
 id_ed25519*
 github_actions_deploy*
 *.pem
 *.key
-
-# ============================================================
-# OS / editor noise
-# ============================================================
 .DS_Store

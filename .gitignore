@@ -2,6 +2,7 @@ ansible/inventory.ini
 *.retry
 ansible/secrets.local.yml
 secrets.local.yml
+private/
 .vault_pass*
 *vault-password*
 id_rsa*

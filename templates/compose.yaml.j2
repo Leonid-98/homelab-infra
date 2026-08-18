@@ -42,3 +42,11 @@ volumes:
   caddy_config:
     external: true
     name: {{ caddy_config_volume }}
+
+networks:
+  # Pinned so oauth2-proxy's trusted_proxy_ips stays correct on any host;
+  # an unpinned subnet is assigned dynamically and differs on a fresh VM.
+  default:
+    ipam:
+      config:
+        - subnet: "{{ homelab_network_subnet }}"

@@ -5,7 +5,7 @@ provider = "google"
 http_address = "0.0.0.0:4180"
 
 reverse_proxy = true
-trusted_proxy_ips = ["{{ oauth2_proxy_trusted_proxy_cidr }}"]
+trusted_proxy_ips = ["{{ homelab_network_subnet }}"]
 
 redirect_url = "https://{{ budget_domain }}/oauth2/callback"
 

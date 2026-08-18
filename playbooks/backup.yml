@@ -1,0 +1,42 @@
+---
+- name: Back up server state into the local private folder
+  hosts: homelab
+  become: true
+
+
+  tasks:
+    - name: Copy application data with budget stopped
+      block:
+        - name: Stop budget for a consistent SQLite copy
+          community.docker.docker_compose_v2:
+            project_src: "{{ homelab_dir }}"
+            files:
+              - compose.yaml
+            services:
+              - budget
+            state: stopped
+
+        - name: Enumerate budget data files
+          ansible.builtin.find:
+            paths: "{{ homelab_dir }}/budget/data"
+            recurse: true
+            file_type: file
+          register: budget_data_files
+
+        - name: Fetch budget data files
+          ansible.builtin.fetch:
+            src: "{{ item.path }}"
+            dest: "{{ budget_data_backup_dir }}/{{ item.path | relpath(homelab_dir ~ '/budget/data') }}"
+            flat: true
+          loop: "{{ budget_data_files.files }}"
+          loop_control:
+            label: "{{ item.path }}"
+      always:
+        - name: Start budget again
+          community.docker.docker_compose_v2:
+            project_src: "{{ homelab_dir }}"
+            files:
+              - compose.yaml
+            services:
+              - budget
+            state: present

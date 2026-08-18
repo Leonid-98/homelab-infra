@@ -1,4 +1,23 @@
 ---
+- name: Read administrator password state
+  ansible.builtin.command: getent shadow {{ admin_user }}
+  register: admin_shadow
+  changed_when: false
+  no_log: true
+
+# Hardening disables root SSH and password logins; if the administrator has
+# no local password at that point, sudo becomes unreachable and the host can
+# only be recovered through the provider console.
+- name: Refuse to harden SSH while administrator cannot sudo
+  ansible.builtin.assert:
+    that:
+      - admin_shadow.stdout.split(':')[1] is match('^\$')
+    fail_msg: >-
+      {{ admin_user }} has no usable local password, so sudo would be
+      unreachable once root SSH is disabled. Set admin_password_hash in
+      secrets.local.yml (openssl passwd -6) or run `passwd {{ admin_user }}`
+      on the server first.
+
 - name: Install SSH hardening configuration
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/sshd-hardening.conf.j2"

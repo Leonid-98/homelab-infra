@@ -1,4 +1,7 @@
 ---
+# The password hash (needed for sudo once SSH hardening removes root access)
+# comes from secrets.local.yml; when unset, the password is left untouched
+# and must be set manually with `passwd` before ssh.yml will harden.
 - name: Ensure administrator user exists
   ansible.builtin.user:
     name: "{{ admin_user }}"
@@ -6,6 +9,7 @@
     append: true
     shell: /bin/bash
     create_home: true
+    password: "{{ (admin_password_hash | default('') | length > 0) | ternary(admin_password_hash | default(''), omit) }}"
 
 - name: Ensure administrator SSH directory exists
   ansible.builtin.file:

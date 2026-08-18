@@ -30,6 +30,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 │   └── all.yml
 ├── playbooks/
 │   ├── bootstrap.yml
+│   ├── backup.yml
 │   └── site.yml
 ├── tasks/
 │   ├── users.yml
@@ -92,11 +93,17 @@ ansible-playbook -i inventory/hosts.yml -u root playbooks/bootstrap.yml
 
 Verify a second terminal can log in as `leonid` with the personal SSH key **before** disabling root SSH.
 
-Set a local sudo password for `leonid` on the fresh VM. One simple method while the root session is still open is:
+`leonid` needs a local sudo password before SSH hardening removes root
+access. Preferred: set `admin_password_hash` in `secrets.local.yml`
+(`openssl passwd -6`) and let `site.yml` apply it. Manual alternative while
+the root session is still open:
 
 ```bash
 passwd leonid
 ```
+
+Either way, `site.yml` refuses to harden SSH while the administrator has no
+usable password, so forgetting this cannot lock you out.
 
 ### 2. Apply the complete server state
 
@@ -162,7 +169,8 @@ Compose network. Authorization is the explicit allowlist in
 6. While the OAuth app is in **Testing** mode, every allowed account must also
    be added as a Google **test user**, or Google refuses the login before
    oauth2-proxy ever sees it.
-7. The Client Secret goes only on the server (below), never into Git.
+7. The Client ID and Secret go into the gitignored `secrets.local.yml`,
+   never into Git.
 
 ### Repo-side configuration
 
@@ -178,14 +186,16 @@ Then fill in the real values:
 
 ```yaml
 google_oauth_client_id: "<client id>.apps.googleusercontent.com"
+google_oauth_client_secret: "<client secret>"
 oauth2_proxy_allowed_emails:
   - you@example.com
 budget_user1_email: you@example.com
 budget_user2_email: partner@example.com
+admin_password_hash: "<openssl passwd -6 output>"  # optional, see bootstrap
 ```
 
-The playbook refuses to run while any value is empty, so a fresh checkout
-cannot overwrite a working server config with a blank one.
+The playbook refuses to run while a required value is empty, so a fresh
+checkout cannot overwrite a working server config with a blank one.
 
 ### Server-side state
 
@@ -203,19 +213,63 @@ Ansible manages this layout:
 
 `65532` is the uid/gid of the distroless `nonroot` user the pinned
 oauth2-proxy image runs as; the container can read the secrets while
-unprivileged host users cannot. The cookie secret is generated on the server
-(32 random bytes, base64) only if the file is missing. The Google client
-secret file is pre-created empty (same pattern as `.env`); put the real value
-in place manually:
+unprivileged host users cannot.
 
-```bash
-printf '%s' '<client secret>' | sudo tee /srv/homelab/oauth2-proxy/secrets/google_client_secret > /dev/null
-sudo docker compose -f /srv/homelab/compose.yaml restart oauth2-proxy
+Both secret files are fully managed: the Google client secret is written
+from `google_oauth_client_secret` in `secrets.local.yml`, and the cookie
+secret is generated on the server (32 random bytes, base64) when the file is
+missing. A fresh VM therefore comes up with working OAuth without manual
+server-side steps; the new cookie secret just means everyone signs in again
+once.
+
+## Private local state and rebuilds
+
+The gitignored repo-root `private/` folder carries application state that
+belongs neither in Git nor in variables:
+
+```text
+private/
+└── budget-data/    contents of /srv/homelab/budget/data (SQLite)
 ```
 
-A subsequent Ansible run re-enforces ownership/permissions and never
-overwrites the content. oauth2-proxy will crash-loop on a fresh VM until the
-client secret is populated; that is expected and harmless.
+`playbooks/backup.yml` fills it from the running server, briefly stopping
+`budget` so the SQLite copy is consistent:
+
+```bash
+ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass playbooks/backup.yml
+```
+
+During `site.yml`, `private/budget-data/` seeds `/srv/homelab/budget/data`
+only when the server directory is empty: a fresh VM starts from the backup,
+and a live database is never overwritten by a stale copy. To force a
+re-seed, empty the server directory first.
+
+The folder is only the default. Any backup can be handed to Ansible
+explicitly — point it at a directory containing the SQLite file(s):
+
+```bash
+ansible-playbook -i inventory/hosts.yml -u root playbooks/site.yml \
+  -e budget_data_backup_dir=/path/to/db-backup
+```
+
+With no backup present at all, the app simply starts with a fresh empty
+database.
+
+### Fresh VM rebuild checklist
+
+1. Run `playbooks/backup.yml` against the old VM (fills `private/budget-data/`).
+2. Create the new Droplet (Ubuntu LTS image — the Docker APT suite follows
+   the release codename) and a firewall allowing inbound TCP 22/80/443.
+3. Point DNS (`@`, `www`, `budget`) at the new IP, update
+   `inventory/hosts.yml`, replace the old host key in `~/.ssh/known_hosts`.
+4. Run `playbooks/bootstrap.yml` as root, then `playbooks/site.yml` as root.
+   `secrets.local.yml` supplies the OAuth values and sudo password hash;
+   `private/` supplies the application data.
+5. Update the `DEPLOY_KNOWN_HOSTS` GitHub Actions variable in the budget-app
+   repo with the new host key (`ssh-keyscan <new-ip>`), or CI deploys will
+   fail their strict host key check.
+6. Verify `https://budget.leonid98.eu` end to end, then destroy the old
+   Droplet.
 
 ## Existing Caddy volumes
 

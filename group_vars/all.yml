@@ -7,7 +7,7 @@ budget_domain: "budget.{{ domain }}"
 
 # Used only when /srv/homelab/.env does not exist yet.
 # CI owns this value after the first deployment.
-budget_bootstrap_tag: v0.0.1
+budget_bootstrap_tag: v1.0.7
 
 # Historical volume names are kept so applying Ansible to the current server
 # reuses the existing Caddy TLS/certificate state.
@@ -21,12 +21,17 @@ oauth2_proxy_image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.3
 # container can read them while unprivileged host users cannot.
 oauth2_proxy_uid: 65532
 
-# X-Forwarded-* headers are only trusted from this range. Must cover the
-# homelab Compose network, whose subnet Docker assigns dynamically — if the
-# network is ever recreated with a different subnet, auth breaks until this
-# matches again (or the subnet is pinned in compose.yaml).
-oauth2_proxy_trusted_proxy_cidr: "172.19.0.0/16"
+# Compose network subnet, pinned in compose.yaml so oauth2-proxy's
+# trusted_proxy_ips (only source allowed to supply X-Forwarded-* headers)
+# is identical on every rebuild. 172.19.0.0/16 matches the current server.
+homelab_network_subnet: "172.19.0.0/16"
 
 # google_oauth_client_id, oauth2_proxy_allowed_emails and the budget user
 # emails live in the gitignored secrets.local.yml (see
 # secrets.local.example.yml), loaded by playbooks/site.yml.
+
+# Local directory whose contents seed /srv/homelab/budget/data on a fresh VM
+# (only when the server directory is empty). playbooks/backup.yml writes
+# here; override at run time to restore from any other backup:
+#   ansible-playbook ... -e budget_data_backup_dir=/path/to/backup
+budget_data_backup_dir: "{{ playbook_dir }}/../private/budget-data"

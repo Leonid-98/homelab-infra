@@ -1,30 +1,33 @@
 # Managed by Ansible (homelab-infra); do not edit on the server.
 
 provider = "google"
-client_id = "{{ google_oauth_client_id }}"
-client_secret_file = "/etc/oauth2-proxy/secrets/google_client_secret"
-redirect_url = "https://{{ budget_domain }}/oauth2/callback"
-scope = "openid email profile"
 
-# Caddy terminates TLS and calls oauth2-proxy over the Compose network.
 http_address = "0.0.0.0:4180"
+
 reverse_proxy = true
+trusted_proxy_ips = ["{{ oauth2_proxy_trusted_proxy_cidr }}"]
 
-# Only Caddy forward_auth consumes this upstream; real traffic never
-# passes through oauth2-proxy.
-upstreams = [ "static://202" ]
+redirect_url = "https://{{ budget_domain }}/oauth2/callback"
 
-cookie_secret_file = "/etc/oauth2-proxy/secrets/cookie_secret"
+client_id = "{{ google_oauth_client_id }}"
+client_secret_file = "/secrets/google_client_secret"
+
+cookie_secret_file = "/secrets/cookie_secret"
 cookie_secure = true
 cookie_httponly = true
 cookie_samesite = "lax"
+cookie_refresh = "1h"
 
-# Authorization is an explicit allowlist of Google accounts, not a domain.
-authenticated_emails_file = "/etc/oauth2-proxy/config/allowed-emails.txt"
+authenticated_emails_file = "/config/allowed-emails.txt"
 
-# Caddy sends rd=https://{{ budget_domain }}/<original-uri> on sign-in;
-# absolute redirect targets must be whitelisted to survive the login flow.
-whitelist_domains = [ "{{ budget_domain }}" ]
+scope = "openid email profile"
 
-# Go straight to Google instead of an intermediate provider-picker page.
 skip_provider_button = true
+
+# Only Caddy forward_auth consumes this upstream; real traffic never
+# passes through oauth2-proxy.
+upstreams = ["static://202"]
+
+# Expose X-Auth-Request-Email on /oauth2/auth responses so Caddy's
+# copy_headers can forward the signed-in account to the budget app.
+set_xauthrequest = true

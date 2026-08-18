@@ -8,8 +8,8 @@ services:
       - ./budget/data:/data
     environment:
       IDENTITY_HEADER: X-Auth-Request-Email
-      BUDGET_USER1_EMAIL: foo@gmail.com
-      BUDGET_USER2_EMAIL: bar@gmail.com
+      BUDGET_USER1_EMAIL: "{{ budget_user1_email }}"
+      BUDGET_USER2_EMAIL: "{{ budget_user2_email }}"
 
   oauth2-proxy:
     image: {{ oauth2_proxy_image }}
@@ -18,10 +18,10 @@ services:
     # root:{{ oauth2_proxy_uid }} secret files stay readable if the image
     # default ever changes.
     user: "{{ oauth2_proxy_uid }}:{{ oauth2_proxy_uid }}"
-    command: ["--config=/etc/oauth2-proxy/config/oauth2-proxy.cfg"]
+    command: ["--config=/config/oauth2-proxy.cfg"]
     volumes:
-      - ./oauth2-proxy/config:/etc/oauth2-proxy/config:ro
-      - ./oauth2-proxy/secrets:/etc/oauth2-proxy/secrets:ro
+      - ./oauth2-proxy/config:/config:ro
+      - ./oauth2-proxy/secrets:/secrets:ro
 
   caddy:
     image: caddy:2

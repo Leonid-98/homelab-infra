@@ -29,10 +29,12 @@
     that:
       - google_oauth_client_id | length > 0
       - oauth2_proxy_allowed_emails | length > 0
+      - budget_user1_email | length > 0
+      - budget_user2_email | length > 0
     fail_msg: >-
-      Set google_oauth_client_id and oauth2_proxy_allowed_emails in
-      group_vars/all.yml before running this playbook. See the README section
-      "Google OAuth for budget.leonid98.eu".
+      Copy secrets.local.example.yml to secrets.local.yml (gitignored) and
+      fill in the real values before running this playbook. See the README
+      section "Google OAuth for budget.leonid98.eu".
 
 - name: Create oauth2-proxy configuration directory
   ansible.builtin.file:

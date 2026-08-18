@@ -23,6 +23,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 .
 ├── ansible.cfg
 ├── requirements.yml
+├── secrets.local.example.yml
 ├── inventory/
 │   └── hosts.yml
 ├── group_vars/
@@ -165,15 +166,25 @@ Compose network. Authorization is the explicit allowlist in
 
 ### Repo-side configuration
 
-Set in `group_vars/all.yml`:
+The OAuth client ID and the personal email addresses are kept out of Git.
+`playbooks/site.yml` loads the gitignored `secrets.local.yml` from the repo
+root (falling back to the committed `secrets.local.example.yml`):
+
+```bash
+cp secrets.local.example.yml secrets.local.yml
+```
+
+Then fill in the real values:
 
 ```yaml
 google_oauth_client_id: "<client id>.apps.googleusercontent.com"
 oauth2_proxy_allowed_emails:
   - you@example.com
+budget_user1_email: you@example.com
+budget_user2_email: partner@example.com
 ```
 
-The playbook refuses to run while either value is empty, so a fresh checkout
+The playbook refuses to run while any value is empty, so a fresh checkout
 cannot overwrite a working server config with a blank one.
 
 ### Server-side state

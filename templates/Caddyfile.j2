@@ -1,5 +1,5 @@
 {{ domain }}, www.{{ domain }} {
-    reverse_proxy budget:8000
+    respond "Hello from {{ domain }}" 200
 }
 
 {{ budget_domain }} {
@@ -19,11 +19,12 @@
         forward_auth oauth2-proxy:4180 {
             uri /oauth2/auth
             header_up X-Real-IP {remote_host}
+            copy_headers X-Auth-Request-Email
 
             # Unauthenticated requests go to Google sign-in and come back to
             # the originally requested URL.
-            @unauthorized status 401
-            handle_response @unauthorized {
+            @error status 401
+            handle_response @error {
                 redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
             }
         }

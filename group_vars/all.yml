@@ -21,10 +21,12 @@ oauth2_proxy_image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.3
 # container can read them while unprivileged host users cannot.
 oauth2_proxy_uid: 65532
 
-# OAuth client ID of the budget web client in Google Cloud Console. The
-# client ID is not a secret; the client secret lives only on the server in
-# /srv/homelab/oauth2-proxy/secrets/google_client_secret, never in Git.
-google_oauth_client_id: ""
+# X-Forwarded-* headers are only trusted from this range. Must cover the
+# homelab Compose network, whose subnet Docker assigns dynamically — if the
+# network is ever recreated with a different subnet, auth breaks until this
+# matches again (or the subnet is pinned in compose.yaml).
+oauth2_proxy_trusted_proxy_cidr: "172.19.0.0/16"
 
-# Google accounts allowed to open budget.leonid98.eu, one address per entry.
-oauth2_proxy_allowed_emails: []
+# google_oauth_client_id, oauth2_proxy_allowed_emails and the budget user
+# emails live in the gitignored secrets.local.yml (see
+# secrets.local.example.yml), loaded by playbooks/site.yml.

@@ -3,6 +3,10 @@
   hosts: homelab
   become: true
 
+  vars_files:
+    - - "{{ playbook_dir }}/../secrets.local.yml"
+      - "{{ playbook_dir }}/../secrets.local.example.yml"
+
   handlers:
     - name: Validate SSH configuration
       ansible.builtin.command: /usr/sbin/sshd -t

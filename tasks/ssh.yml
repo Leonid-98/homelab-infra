@@ -26,3 +26,13 @@
     group: root
     mode: "0644"
   notify: reload ssh
+
+- name: Read SSH host public keys
+  ansible.builtin.shell: cat /etc/ssh/ssh_host_*.pub
+  changed_when: false
+  register: ssh_host_keys
+
+- name: Show known_hosts lines for the DEPLOY_KNOWN_HOSTS GitHub variable
+  ansible.builtin.debug:
+    msg: "{{ ['If this host was rebuilt, set DEPLOY_KNOWN_HOSTS (budget-app repo -> Settings -> Variables) to:']
+             + ssh_host_keys.stdout_lines | map('regex_replace', '^', ansible_host ~ ' ') | list }}"

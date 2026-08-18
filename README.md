@@ -25,9 +25,9 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 ├── requirements.yml
 ├── secrets.local.example.yml
 ├── inventory/
-│   └── hosts.yml
-├── group_vars/
-│   └── all.yml
+│   ├── hosts.yml
+│   └── group_vars/
+│       └── all.yml
 ├── playbooks/
 │   ├── bootstrap.yml
 │   ├── backup.yml

@@ -47,15 +47,19 @@ if ! grep -qE "^${TAG_VAR}=" "$ENV_FILE"; then
     exit 2
 fi
 
-if ! /usr/bin/docker compose -f "$COMPOSE_FILE" config --services | grep -Fxq "$SERVICE"; then
+cd "$HOMELAB_DIR"
+if ! SERVICES="$(/usr/bin/docker compose -f "$COMPOSE_FILE" config --services)"; then
+    echo "Invalid Compose configuration; fix ${COMPOSE_FILE} / ${ENV_FILE}" >&2
+    exit 1
+fi
+
+if ! grep -Fxq "$SERVICE" <<< "$SERVICES"; then
     echo "Unknown Compose service: $SERVICE" >&2
     exit 2
 fi
 
 exec 9>"$LOCK_FILE"
 flock -x 9
-
-cd "$HOMELAB_DIR"
 
 echo "Pulling ${SERVICE}:${TAG}"
 env "${TAG_VAR}=${TAG}" \

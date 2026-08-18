@@ -4,6 +4,12 @@ services:
   budget:
     image: ghcr.io/leonid-98/budget-app:${BUDGET_TAG:?BUDGET_TAG is required}
     restart: unless-stopped
+    volumes:
+      - ./budget/data:/data
+    environment:
+      IDENTITY_HEADER: X-Auth-Request-Email
+      BUDGET_USER1_EMAIL: foo@gmail.com
+      BUDGET_USER2_EMAIL: bar@gmail.com
 
   oauth2-proxy:
     image: {{ oauth2_proxy_image }}

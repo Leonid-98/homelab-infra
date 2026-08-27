@@ -39,6 +39,32 @@
           - oauth2-proxy
       listen: restart oauth2-proxy
 
+    # tags: always only exempts these from --tags filtering; a handler still
+    # runs solely when notified. Without it, `--tags monitoring` would change
+    # a unit file and never restart the service.
+    - name: Restart Node Exporter
+      ansible.builtin.systemd_service:
+        name: node-exporter
+        daemon_reload: true
+        state: restarted
+      listen: restart node-exporter
+      tags: always
+
+    - name: Restart Prometheus
+      ansible.builtin.systemd_service:
+        name: prometheus
+        daemon_reload: true
+        state: restarted
+      listen: restart prometheus
+      tags: always
+
+    - name: Restart Grafana
+      ansible.builtin.systemd_service:
+        name: grafana-server
+        state: restarted
+      listen: restart grafana
+      tags: always
+
   tasks:
     - name: Configure users and SSH keys
       ansible.builtin.import_tasks: ../tasks/users.yml
@@ -48,6 +74,10 @@
 
     - name: Configure homelab Compose project
       ansible.builtin.import_tasks: ../tasks/homelab.yml
+
+    - name: Configure host monitoring stack
+      ansible.builtin.import_tasks: ../tasks/monitoring.yml
+      tags: monitoring
 
     - name: Harden SSH after replacement users and keys exist
       ansible.builtin.import_tasks: ../tasks/ssh.yml

@@ -14,8 +14,9 @@ It manages only what is currently used on the VM:
 - existing Caddy Docker volumes
 - root-owned generic `deploy-app` command used by application CI
 - restricted `sudoers` access to that deployment command
+- host monitoring stack: Node Exporter, Prometheus, Grafana
 
-It deliberately does **not** include Terraform, Semaphore, Authelia, databases, monitoring, or Raspberry Pi configuration yet. Add those when they become real parts of the homelab.
+It deliberately does **not** include Terraform, Semaphore, Authelia, databases, or Raspberry Pi configuration yet. Add those when they become real parts of the homelab.
 
 ## Repository layout
 
@@ -36,6 +37,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 │   ├── users.yml
 │   ├── docker.yml
 │   ├── homelab.yml
+│   ├── monitoring.yml
 │   └── ssh.yml
 ├── templates/
 │   ├── compose.yaml.j2
@@ -44,6 +46,10 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 │   ├── allowed-emails.txt.j2
 │   ├── deploy-app.j2
 │   ├── homelab-deploy.sudoers.j2
+│   ├── node-exporter.service.j2
+│   ├── prometheus.service.j2
+│   ├── prometheus.yml.j2
+│   ├── grafana.ini.j2
 │   └── sshd-hardening.conf.j2
 └── files/ssh/
     ├── leonid.pub.example
@@ -113,7 +119,7 @@ For the first run, while root SSH is still available:
 ansible-playbook -i inventory/hosts.yml -u root playbooks/site.yml
 ```
 
-This creates the deploy user, installs Docker, starts the homelab Compose project, installs the restricted CI sudo policy, and only then disables root/password SSH.
+This creates the deploy user, installs Docker, starts the homelab Compose project, installs the restricted CI sudo policy, brings up the monitoring stack, and only then disables root/password SSH.
 
 ### 3. Future Ansible runs
 
@@ -270,6 +276,9 @@ database.
    fail their strict host key check.
 6. Verify `https://budget.leonid98.eu` end to end, then destroy the old
    Droplet.
+7. `site.yml` reinstalls the monitoring services, but not Grafana's database:
+   redo the data source, dashboard and alert in the UI, and expect Prometheus
+   history to start from zero (see [Monitoring](#monitoring)).
 
 ## Existing Caddy volumes
 
@@ -297,6 +306,199 @@ ssh ... 'sudo -n /usr/local/sbin/deploy-app budget "<image-tag>"'
 ```
 
 The wrapper validates both inputs and operates only on Compose services that have a corresponding root-managed `*_TAG` entry.
+
+## Monitoring
+
+Node Exporter, Prometheus and Grafana run on the Droplet **natively via
+systemd**, not in Docker, even though Docker is installed. They were installed
+by hand first; `tasks/monitoring.yml` now owns them, so `site.yml` reproduces
+the whole stack on a fresh VM.
+
+Nothing about monitoring is publicly reachable. The public listening set is
+unchanged:
+
+```text
+22   SSH
+80   HTTP
+443  HTTPS
+```
+
+Every monitoring service binds to loopback only and is reached through an SSH
+tunnel:
+
+```text
+127.0.0.1:9100   node_exporter
+127.0.0.1:9090   prometheus
+127.0.0.1:3000   grafana
+```
+
+Do **not** open 3000, 9090 or 9100 in the DigitalOcean firewall.
+
+### What Ansible manages
+
+```text
+Node Exporter 1.12.1   node_exporter system user
+                       /usr/local/bin/node_exporter
+                       /etc/systemd/system/node-exporter.service
+                       service enabled and started
+
+Prometheus 3.13.2      prometheus system user
+                       /usr/local/bin/prometheus, /usr/local/bin/promtool
+                       /etc/prometheus/prometheus.yml
+                       /var/lib/prometheus (prometheus:prometheus 0750)
+                       /etc/systemd/system/prometheus.service
+                       service enabled and started
+
+Grafana OSS            apt.grafana.com repository and signing key
+                       grafana package, version-pinned
+                       /etc/grafana/grafana.ini
+                       grafana-server enabled and started
+```
+
+Versions, listen addresses, retention and scrape intervals are variables in
+`inventory/group_vars/all.yml`. Runtime files stay in their conventional
+locations, deliberately **not** under `/srv/homelab`, which remains the
+Compose project directory:
+
+```text
+/usr/local/bin/node_exporter
+/usr/local/bin/prometheus
+/usr/local/bin/promtool
+/etc/prometheus/
+/etc/grafana/
+/var/lib/prometheus/
+/var/lib/grafana/
+/etc/systemd/system/
+```
+
+Upgrading is a variable bump: change `node_exporter_version` or
+`prometheus_version` together with the matching `*_sha256` (from the release's
+`sha256sums.txt`), or `grafana_version`, then re-run `site.yml`. Both tarballs
+are checksum-verified and the pins are amd64-only, like the Droplet. Ansible
+compares `--version` output first, so a run that is already on the pinned
+version downloads nothing.
+
+Prometheus' config is rendered through `promtool check config` before it
+replaces the live file, so a broken edit fails the play rather than the
+service.
+
+The tasks are tagged, so monitoring can be applied on its own without touching
+Docker, Compose or SSH:
+
+```bash
+ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass \
+  playbooks/site.yml --tags monitoring
+```
+
+Two pins worth knowing about:
+
+- **Grafana 13.1.4, not 13.1.2.** The server was installed by hand at 13.1.2,
+  which `apt.grafana.com` no longer publishes — its stable suite jumps 13.1.1
+  to 13.1.4 — so pinning the installed version would break a rebuild. The first
+  Ansible run therefore upgrades Grafana once.
+- **`grafana.ini` becomes a minimal override file** holding only the `[server]`
+  block; everything else falls back to `/usr/share/grafana/conf/defaults.ini`,
+  and the packaged paths come from the unit and `/etc/default/grafana-server`.
+  The template keeps a timestamped backup the first time it replaces the
+  hand-edited file.
+
+### What Ansible does not manage
+
+Grafana's own database, `/var/lib/grafana/grafana.db`: the admin password, the
+Prometheus data source, the imported dashboard and the alert rule all live
+there, outside Git and outside any backup. A rebuilt VM comes up with all three
+services running and metrics collecting, but with an empty Grafana — redo
+[Grafana state](#grafana-state) by hand. Prometheus' TSDB in
+`/var/lib/prometheus` is not backed up either, so history restarts from zero.
+
+### Verification
+
+```bash
+/usr/local/bin/node_exporter --version
+/usr/local/bin/prometheus --version
+sudo systemctl status node-exporter prometheus grafana-server --no-pager
+
+sudo ss -lntp | grep -E '9100|9090|3000'
+
+curl -fsS http://127.0.0.1:9100/metrics | head
+curl -fsS http://127.0.0.1:9090/-/healthy
+curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up'
+curl -fsS http://127.0.0.1:3000/api/health
+```
+
+Both scrape targets should report `up=1`:
+
+```text
+job="prometheus"  instance="127.0.0.1:9090"
+job="node"        instance="127.0.0.1:9100"
+```
+
+Grafana's health response reports `"database": "ok"` and its version.
+
+### Access over SSH
+
+From the workstation:
+
+```bash
+ssh -N \
+  -L 3000:127.0.0.1:3000 \
+  -L 9090:127.0.0.1:9090 \
+  leonid@leonid98.eu
+```
+
+Then browse `http://localhost:3000` (Grafana) and `http://localhost:9090`
+(Prometheus).
+
+The boundary was tested, not assumed: `curl --connect-timeout 3
+http://leonid98.eu:9090` fails while the tunneled request on the same port
+succeeds.
+
+### Grafana state
+
+Configured through the UI, stored only in `grafana.db`:
+
+- admin password changed from the default `admin/admin`
+- Prometheus data source `Prometheus` -> `http://127.0.0.1:9090`, no
+  authentication, because Prometheus is loopback-only
+- imported dashboard **Node Exporter Full** (dashboard ID `1860`), verified
+  showing CPU, RAM, disk, load, uptime and network metrics
+
+Provisioning these from `/etc/grafana/provisioning/` would put them under
+Ansible too, but a provisioned data source clashes with the existing
+hand-created one of the same name, so that is a deliberate follow-up rather
+than part of this takeover.
+
+### Alerting
+
+One Grafana-managed alert exists, in folder `Homelab`: **root filesystem >
+80%**.
+
+```promql
+100 * (
+  1 -
+  node_filesystem_avail_bytes{
+    mountpoint="/",
+    fstype!~"tmpfs|overlay"
+  }
+  /
+  node_filesystem_size_bytes{
+    mountpoint="/",
+    fstype!~"tmpfs|overlay"
+  }
+)
+```
+
+```text
+Condition:            Last value > 80
+Evaluation interval:  1m
+Pending period:       10m
+```
+
+Evaluation itself was proven with a throwaway rule (`vector(1)`, last value
+> 0, pending 0s) that reached `Alerting` and was then deleted.
+
+No contact point is configured yet, so the alert currently only changes state
+in the Grafana UI — nothing is delivered anywhere.
 
 ## Semaphore later
 

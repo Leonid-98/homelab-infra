@@ -30,6 +30,37 @@ homelab_network_subnet: "172.19.0.0/16"
 # emails live in the gitignored secrets.local.yml (see
 # secrets.local.example.yml), loaded by playbooks/site.yml.
 
+# Monitoring runs natively under systemd, not in the Compose project, and
+# every service binds to loopback: access is over an SSH tunnel, so no
+# firewall port is opened for 9100/9090/3000. See the README section
+# "Monitoring".
+node_exporter_user: node_exporter
+node_exporter_version: "1.12.1"
+# sha256 of node_exporter-<version>.linux-amd64.tar.gz, taken from the
+# release's sha256sums.txt. The pin is amd64-only, like the Droplet; bump the
+# version and the checksum together.
+node_exporter_sha256: b51d8a76aa2a9156a55d501aca6276fae09e262259a5e4e831d2c2222f084e63
+node_exporter_listen_address: "127.0.0.1:9100"
+
+prometheus_user: prometheus
+prometheus_version: "3.13.2"
+# sha256 of prometheus-<version>.linux-amd64.tar.gz, same rule as above.
+prometheus_sha256: 0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f
+prometheus_listen_address: "127.0.0.1:9090"
+prometheus_data_dir: /var/lib/prometheus
+prometheus_scrape_interval: 15s
+prometheus_evaluation_interval: 15s
+prometheus_retention_time: 15d
+prometheus_retention_size: 2GB
+
+# Grafana OSS from the official APT repository. The server was installed by
+# hand at 13.1.2, which apt.grafana.com no longer publishes (its stable suite
+# jumps 13.1.1 -> 13.1.4), so this pin is the current 13.1.x and the first
+# Ansible run upgrades Grafana once.
+grafana_version: "13.1.4"
+grafana_listen_address: 127.0.0.1
+grafana_listen_port: 3000
+
 # Local directory whose contents seed /srv/homelab/budget/data on a fresh VM
 # (only when the server directory is empty). playbooks/backup.yml writes
 # here; override at run time to restore from any other backup:

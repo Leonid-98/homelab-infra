@@ -1,0 +1,255 @@
+---
+# Node Exporter, Prometheus and Grafana run natively under systemd rather than
+# in the Compose project, and every one of them binds to loopback only: they
+# are reached over an SSH tunnel, so no firewall port is opened for 9100/9090/
+# 3000. Files stay in their conventional locations (/usr/local/bin,
+# /etc/prometheus, /etc/grafana, /var/lib/...), deliberately outside
+# /srv/homelab. See the README section "Monitoring".
+
+- name: Create Node Exporter system user
+  ansible.builtin.user:
+    name: "{{ node_exporter_user }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+    state: present
+
+- name: Read installed Node Exporter version
+  ansible.builtin.command: /usr/local/bin/node_exporter --version
+  register: node_exporter_installed
+  changed_when: false
+  failed_when: false
+
+# Downloading and unpacking only when the pinned version is missing keeps
+# normal runs offline-cheap; the release archive is verified against the
+# checksum published in the release's sha256sums.txt.
+- name: Install pinned Node Exporter release
+  when: >-
+    ('version ' ~ node_exporter_version ~ ' ')
+    not in (node_exporter_installed.stdout ~ node_exporter_installed.stderr)
+  block:
+    - name: Download Node Exporter release
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz
+        dest: "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+        checksum: "sha256:{{ node_exporter_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Unpack Node Exporter release
+      ansible.builtin.unarchive:
+        src: "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+        dest: /tmp
+        remote_src: true
+        owner: root
+        group: root
+
+    - name: Install Node Exporter binary
+      ansible.builtin.copy:
+        src: "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: restart node-exporter
+
+  always:
+    - name: Remove Node Exporter download artefacts
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+        - "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64"
+
+- name: Install Node Exporter systemd unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/node-exporter.service.j2"
+    dest: /etc/systemd/system/node-exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart node-exporter
+
+- name: Ensure Node Exporter is enabled and running
+  ansible.builtin.systemd_service:
+    name: node-exporter
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Create Prometheus system user
+  ansible.builtin.user:
+    name: "{{ prometheus_user }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+    state: present
+
+- name: Read installed Prometheus version
+  ansible.builtin.command: /usr/local/bin/prometheus --version
+  register: prometheus_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install pinned Prometheus release
+  when: >-
+    ('version ' ~ prometheus_version ~ ' ')
+    not in (prometheus_installed.stdout ~ prometheus_installed.stderr)
+  block:
+    - name: Download Prometheus release
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz
+        dest: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+        checksum: "sha256:{{ prometheus_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Unpack Prometheus release
+      ansible.builtin.unarchive:
+        src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+        dest: /tmp
+        remote_src: true
+        owner: root
+        group: root
+
+    - name: Install Prometheus binaries
+      ansible.builtin.copy:
+        src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - prometheus
+        - promtool
+      notify: restart prometheus
+
+  always:
+    - name: Remove Prometheus download artefacts
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/tmp/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+        - "/tmp/prometheus-{{ prometheus_version }}.linux-amd64"
+
+- name: Create Prometheus configuration directory
+  ansible.builtin.file:
+    path: /etc/prometheus
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create Prometheus data directory
+  ansible.builtin.file:
+    path: "{{ prometheus_data_dir }}"
+    state: directory
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_user }}"
+    mode: "0750"
+
+# promtool validates the rendered file before it replaces the live config, so
+# a bad edit fails the play instead of the service.
+- name: Install Prometheus configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/prometheus.yml.j2"
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/local/bin/promtool check config %s
+  notify: restart prometheus
+
+- name: Install Prometheus systemd unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/prometheus.service.j2"
+    dest: /etc/systemd/system/prometheus.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart prometheus
+
+- name: Ensure Prometheus is enabled and running
+  ansible.builtin.systemd_service:
+    name: prometheus
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Read Debian package architecture for Grafana repository
+  ansible.builtin.command: dpkg --print-architecture
+  register: grafana_dpkg_arch
+  changed_when: false
+
+- name: Create APT keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install Grafana repository signing key
+  ansible.builtin.get_url:
+    url: https://apt.grafana.com/gpg.key
+    dest: /etc/apt/keyrings/grafana.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+# Grafana's own docs used to hand out a one-line grafana.list; leaving it in
+# place next to the deb822 file would make apt read the same suite twice.
+- name: Remove legacy Grafana APT list
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/grafana.list
+    state: absent
+
+- name: Configure official Grafana APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/grafana.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: https://apt.grafana.com
+      Suites: stable
+      Components: main
+      Architectures: {{ grafana_dpkg_arch.stdout }}
+      Signed-By: /etc/apt/keyrings/grafana.asc
+
+- name: Install Grafana OSS
+  ansible.builtin.apt:
+    name: "grafana={{ grafana_version }}"
+    state: present
+    update_cache: true
+    allow_downgrade: true
+
+# A minimal override file: Grafana's defaults come from
+# /usr/share/grafana/conf/defaults.ini, so only the loopback binding needs to
+# be stated. backup keeps the pre-Ansible /etc/grafana/grafana.ini around the
+# first time this replaces a hand-edited file.
+- name: Install Grafana configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/grafana.ini.j2"
+    dest: /etc/grafana/grafana.ini
+    owner: root
+    group: grafana
+    mode: "0640"
+    backup: true
+  notify: restart grafana
+
+- name: Ensure Grafana is enabled and running
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    daemon_reload: true
+    enabled: true
+    state: started

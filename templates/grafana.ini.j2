@@ -1,0 +1,14 @@
+; Managed by Ansible (homelab-infra); do not edit on the server.
+;
+; Only settings that differ from Grafana's shipped defaults belong here.
+; Everything left out falls back to /usr/share/grafana/conf/defaults.ini, and
+; the packaged paths (data, logs, plugins, provisioning) come from the
+; grafana-server unit and /etc/default/grafana-server, not from this file.
+;
+; Grafana's own state - admin password, data sources, dashboards and alert
+; rules - lives in /var/lib/grafana/grafana.db and is NOT managed here.
+
+[server]
+; Loopback only: Grafana is reached through an SSH tunnel, never published.
+http_addr = {{ grafana_listen_address }}
+http_port = {{ grafana_listen_port }}

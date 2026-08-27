@@ -1,0 +1,32 @@
+# Managed by Ansible (homelab-infra); do not edit on the server.
+
+[Unit]
+Description=Prometheus Monitoring Server
+Documentation=https://prometheus.io/docs/
+Wants=network-online.target
+After=network-online.target node-exporter.service
+
+[Service]
+Type=simple
+User={{ prometheus_user }}
+Group={{ prometheus_user }}
+
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path={{ prometheus_data_dir }} \
+  --web.listen-address={{ prometheus_listen_address }}
+
+Restart=on-failure
+RestartSec=5s
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+# ProtectSystem=strict makes the whole filesystem read-only for this unit, so
+# the TSDB path has to be granted back explicitly. These two move together.
+ProtectSystem=strict
+ReadWritePaths={{ prometheus_data_dir }}
+
+[Install]
+WantedBy=multi-user.target

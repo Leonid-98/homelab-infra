@@ -15,6 +15,8 @@ It manages only what is currently used on the VM:
 - root-owned generic `deploy-app` command used by application CI
 - restricted `sudoers` access to that deployment command
 - host monitoring stack: Node Exporter, Prometheus, Grafana
+- Tailscale on the host and the `home.leonid98.eu` reverse proxy to Home
+  Assistant over the tailnet
 
 It deliberately does **not** include Terraform, Semaphore, Authelia, databases, or Raspberry Pi configuration yet. Add those when they become real parts of the homelab.
 
@@ -38,6 +40,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 │   ├── docker.yml
 │   ├── homelab.yml
 │   ├── monitoring.yml
+│   ├── tailscale.yml
 │   └── ssh.yml
 ├── templates/
 │   ├── compose.yaml.j2
@@ -84,7 +87,9 @@ Before using Ansible, create the DigitalOcean VM and configure the external netw
 - DNS: `leonid98.eu` A record -> Droplet IP
 - DNS: `www` CNAME -> `leonid98.eu`
 - DNS: `budget` CNAME -> `leonid98.eu` (or an A record to the Droplet IP)
-- DigitalOcean Cloud Firewall inbound: TCP 22, 80, 443 only
+- DNS: `home` A record -> Droplet IP (currently `home.leonid98.eu A 46.101.99.191`)
+- DigitalOcean Cloud Firewall inbound: TCP 22, 80, 443 only (Tailscale needs
+  no inbound rule)
 - verify and add the new VM SSH host key to your local `known_hosts`
 
 Update `inventory/hosts.yml` if the Droplet IP changed.
@@ -119,7 +124,9 @@ For the first run, while root SSH is still available:
 ansible-playbook -i inventory/hosts.yml -u root playbooks/site.yml
 ```
 
-This creates the deploy user, installs Docker, starts the homelab Compose project, installs the restricted CI sudo policy, brings up the monitoring stack, and only then disables root/password SSH.
+This creates the deploy user, installs Docker, joins the Tailscale network, starts the homelab Compose project, installs the restricted CI sudo policy, brings up the monitoring stack, and only then disables root/password SSH.
+
+On a fresh VM the run stops at the Tailscale step unless the host can join the tailnet: either put a `tailscale_auth_key` into `secrets.local.yml` first, or let it stop, run `sudo tailscale up` on the server, finish the browser login and re-run the playbook. See [Home Assistant remote access](#home-assistant-remote-access).
 
 ### 3. Future Ansible runs
 
@@ -198,6 +205,7 @@ oauth2_proxy_allowed_emails:
 budget_user1_email: you@example.com
 budget_user2_email: partner@example.com
 admin_password_hash: "<openssl passwd -6 output>"  # optional, see bootstrap
+tailscale_auth_key: "tskey-auth-..."                # optional, fresh VM only
 ```
 
 The playbook refuses to run while a required value is empty, so a fresh
@@ -266,11 +274,14 @@ database.
 1. Run `playbooks/backup.yml` against the old VM (fills `private/budget-data/`).
 2. Create the new Droplet (Ubuntu LTS image — the Docker APT suite follows
    the release codename) and a firewall allowing inbound TCP 22/80/443.
-3. Point DNS (`@`, `www`, `budget`) at the new IP, update
+3. Point DNS (`@`, `www`, `budget`, `home`) at the new IP, update
    `inventory/hosts.yml`, replace the old host key in `~/.ssh/known_hosts`.
 4. Run `playbooks/bootstrap.yml` as root, then `playbooks/site.yml` as root.
-   `secrets.local.yml` supplies the OAuth values and sudo password hash;
-   `private/` supplies the application data.
+   `secrets.local.yml` supplies the OAuth values, the sudo password hash and
+   optionally a Tailscale auth key; `private/` supplies the application data.
+   Without an auth key the run stops once Tailscale is installed: run
+   `sudo tailscale up` on the new VM, log in, re-run `site.yml`. Afterwards
+   remove the old Droplet from the tailnet in the Tailscale admin console.
 5. Update the `DEPLOY_KNOWN_HOSTS` GitHub Actions variable in the budget-app
    repo with the new host key (`ssh-keyscan <new-ip>`), or CI deploys will
    fail their strict host key check.
@@ -306,6 +317,129 @@ ssh ... 'sudo -n /usr/local/sbin/deploy-app budget "<image-tag>"'
 ```
 
 The wrapper validates both inputs and operates only on Compose services that have a corresponding root-managed `*_TAG` entry.
+
+## Home Assistant remote access
+
+`https://home.leonid98.eu` reaches the Home Assistant instance at home
+without any port forwarding on the home router:
+
+```text
+Internet
+  -> https://home.leonid98.eu          (DNS A record -> Droplet)
+  -> Caddy on the Droplet              (public TLS, Docker)
+  -> Tailscale private network         (tailscaled on the Ubuntu host)
+  -> https://homeassistant.tail9607f6.ts.net   (Tailscale Serve on the HA device)
+  -> Home Assistant
+```
+
+The Home Assistant Tailscale add-on publishes HA to the tailnet only, with
+Tailscale Serve on HTTPS 443. Funnel is **not** enabled, HA's port 8123 is
+never reachable from the internet, and the Droplet's public listening set is
+unchanged (22, 80, 443). Tailscale itself needs no inbound firewall rule:
+`tailscaled` dials out (UDP 41641, DERP relays over 443).
+
+### What Ansible manages
+
+`tasks/tailscale.yml` (tag `tailscale`) installs Tailscale **natively on the
+host**, not in Docker, the same way the monitoring stack is handled:
+
+```text
+/etc/apt/keyrings/tailscale.gpg               official noble keyring
+/etc/apt/sources.list.d/tailscale.sources     deb822 pkgs.tailscale.com stable/noble
+tailscale package                             installed, unpinned
+tailscaled                                    enabled and started
+```
+
+The hand-installed `/etc/apt/sources.list.d/tailscale.list` is removed so apt
+does not read the same suite twice; the keyring the installer left in
+`/usr/share/keyrings/` is harmless and left alone.
+
+The Caddy side is one more site in `templates/Caddyfile.j2`, driven by
+`home_domain` and `home_assistant_upstream` in `inventory/group_vars/all.yml`:
+
+```caddyfile
+home.leonid98.eu {
+    reverse_proxy https://homeassistant.tail9607f6.ts.net {
+        header_up Host homeassistant.tail9607f6.ts.net
+    }
+}
+```
+
+The upstream is the **MagicDNS name**, never the `100.x` address: the address
+can change, the name cannot. Caddy resolves it through the host's resolver,
+which `tailscaled` configures via `systemd-resolved`.
+
+### Tailnet authentication
+
+Joining the tailnet is the one step that needs a human or a secret, and no
+credential is committed. The playbook reads `tailscale status --json` and:
+
+- **already joined** (the current Droplet): nothing happens;
+- **not joined, `tailscale_auth_key` set** in the gitignored
+  `secrets.local.yml`: runs `tailscale up --auth-key=...` once, with
+  `no_log`, never writing the key to the server;
+- **not joined, no key**: the play fails with instructions. Run
+  `sudo tailscale up` on the server, finish the login in a browser, re-run.
+
+Auth keys come from the Tailscale admin console (Settings -> Keys); a
+single-use key is enough for one rebuild.
+
+### Caddyfile and the single-file bind mount
+
+`compose.yaml` mounts `./Caddyfile` read-only to `/etc/caddy/Caddyfile`. A
+single-file bind mount is attached to the container **by inode**, and Ansible
+replaces files atomically (write a temp file, rename). After a Caddyfile
+change the running container therefore still sees the *old* inode, and
+`caddy reload` or `docker compose restart caddy` keeps serving the old
+config. The playbook handles this in three places:
+
+1. `template ... validate:` runs `caddy validate` on the rendered file with
+   the `caddy_image` container before it replaces the live file, so a broken
+   edit fails the play and never reaches Caddy.
+2. The `recreate caddy` handler does `docker compose up -d --force-recreate
+   caddy` (`docker_compose_v2` with `recreate: always`), which is the only
+   way the container picks up the new mount.
+3. After flushing handlers, the play compares the Caddyfile's sha256 on the
+   host with the one inside the container and fails if they differ, then runs
+   `caddy validate` inside the running container.
+
+### DNS
+
+DNS is not managed by this repo (see the bootstrap section); the record was
+created by hand in the DNS provider:
+
+```text
+home.leonid98.eu   A   46.101.99.191
+```
+
+### Verification
+
+On the Droplet:
+
+```bash
+systemctl is-active tailscaled
+tailscale status
+getent hosts homeassistant.tail9607f6.ts.net
+curl -fsS -o /dev/null -w '%{http_code}\n' https://homeassistant.tail9607f6.ts.net/
+
+cd /srv/homelab
+docker compose ps
+docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+sha256sum Caddyfile; docker compose exec caddy sha256sum /etc/caddy/Caddyfile
+```
+
+`site.yml` runs the same checks as tasks. Externally, from any network:
+
+```bash
+curl -fsS -o /dev/null -w '%{http_code}\n' https://home.leonid98.eu/
+```
+
+Only Tailscale can be applied on its own:
+
+```bash
+ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass \
+  playbooks/site.yml --tags tailscale
+```
 
 ## Monitoring
 

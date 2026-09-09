@@ -4,6 +4,11 @@ deploy_user: deploy
 homelab_dir: /srv/homelab
 domain: leonid98.eu
 budget_domain: "budget.{{ domain }}"
+home_domain: "home.{{ domain }}"
+
+# Image used by the Compose project and by the pre-install Caddyfile check, so
+# the file is always validated by the same Caddy that will serve it.
+caddy_image: caddy:2
 
 # Used only when /srv/homelab/.env does not exist yet.
 # CI owns this value after the first deployment.
@@ -29,6 +34,16 @@ homelab_network_subnet: "172.19.0.0/16"
 # google_oauth_client_id, oauth2_proxy_allowed_emails and the budget user
 # emails live in the gitignored secrets.local.yml (see
 # secrets.local.example.yml), loaded by playbooks/site.yml.
+
+# Home Assistant remote access: Caddy terminates https://home.leonid98.eu on
+# the Droplet and proxies over Tailscale to the Home Assistant device, which
+# publishes itself to the tailnet only (Tailscale Serve on :443, no Funnel,
+# no router port forwarding). Tailscale runs natively on the Ubuntu host, not
+# in Docker; the tailnet auth key, if used, lives in secrets.local.yml. The
+# MagicDNS name is stable while the 100.x address is not, so the upstream is
+# deliberately a hostname. See the README section "Home Assistant remote
+# access".
+home_assistant_upstream: homeassistant.tail9607f6.ts.net
 
 # Monitoring runs natively under systemd, not in the Compose project, and
 # every service binds to loopback: access is over an SSH tunnel, so no

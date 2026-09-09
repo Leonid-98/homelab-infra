@@ -24,7 +24,7 @@ services:
       - ./oauth2-proxy/secrets:/secrets:ro
 
   caddy:
-    image: caddy:2
+    image: {{ caddy_image }}
     restart: unless-stopped
     ports:
       - "80:80"

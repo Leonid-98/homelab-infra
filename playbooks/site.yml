@@ -19,15 +19,20 @@
         state: reloaded
       listen: reload ssh
 
-    - name: Restart Caddy
+    # The Caddyfile is a single-file bind mount, attached to the container by
+    # inode. Ansible replaces the file atomically (new inode), so a restart or
+    # `caddy reload` would keep serving the old file; only recreating the
+    # container (docker compose up -d --force-recreate caddy) picks it up.
+    - name: Recreate Caddy
       community.docker.docker_compose_v2:
         project_src: "{{ homelab_dir }}"
         files:
           - compose.yaml
-        state: restarted
+        state: present
+        recreate: always
         services:
           - caddy
-      listen: restart caddy
+      listen: recreate caddy
 
     - name: Restart oauth2-proxy
       community.docker.docker_compose_v2:
@@ -71,6 +76,12 @@
 
     - name: Install Docker Engine
       ansible.builtin.import_tasks: ../tasks/docker.yml
+
+    # Before the Compose project: Caddy's home.leonid98.eu upstream lives in
+    # the tailnet, and the tasks stop early if this host has not joined it.
+    - name: Join the Tailscale network
+      ansible.builtin.import_tasks: ../tasks/tailscale.yml
+      tags: tailscale
 
     - name: Configure homelab Compose project
       ansible.builtin.import_tasks: ../tasks/homelab.yml

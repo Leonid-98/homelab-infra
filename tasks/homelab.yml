@@ -15,6 +15,10 @@
     group: root
     mode: "0644"
 
+# Caddy runs in Docker, so the rendered file is checked by the same image
+# before it replaces the live one; a broken edit fails the play, not Caddy.
+# The container is recreated, not restarted, because the file is a single
+# bind mount: see the "Recreate Caddy" handler.
 - name: Install Caddy configuration
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/Caddyfile.j2"
@@ -22,7 +26,10 @@
     owner: root
     group: root
     mode: "0644"
-  notify: restart caddy
+    validate: >-
+      docker run --rm -v %s:/etc/caddy/Caddyfile:ro {{ caddy_image }}
+      caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  notify: recreate caddy
 
 - name: Verify Google OAuth variables are configured
   ansible.builtin.assert:
@@ -191,3 +198,63 @@
       - compose.yaml
     state: present
     pull: missing
+
+# Handlers normally run at the end of the play; flushing them here lets the
+# checks below look at the recreated Caddy container rather than the old one.
+- name: Apply pending Compose handlers before verification
+  ansible.builtin.meta: flush_handlers
+
+- name: Read Compose project status
+  ansible.builtin.command: docker compose -f compose.yaml ps
+  args:
+    chdir: "{{ homelab_dir }}"
+  register: compose_ps
+  changed_when: false
+
+- name: Show Compose project status
+  ansible.builtin.debug:
+    msg: "{{ compose_ps.stdout_lines }}"
+
+# A single-file bind mount is attached by inode, so a container created
+# before an atomic file replacement keeps serving the old content. Comparing
+# checksums host-side and container-side proves Caddy has the current file.
+- name: Read Caddyfile checksum on the host
+  ansible.builtin.stat:
+    path: "{{ homelab_dir }}/Caddyfile"
+    checksum_algorithm: sha256
+  register: caddyfile_host
+
+- name: Read Caddyfile checksum inside the Caddy container
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ homelab_dir }}"
+    files:
+      - compose.yaml
+    service: caddy
+    argv:
+      - sha256sum
+      - /etc/caddy/Caddyfile
+  register: caddyfile_container
+  changed_when: false
+
+- name: Verify the Caddy container sees the current Caddyfile
+  ansible.builtin.assert:
+    that:
+      - caddyfile_container.stdout.split()[0] == caddyfile_host.stat.checksum
+    fail_msg: >-
+      The Caddy container is still attached to an old Caddyfile inode.
+      Recreate it: cd {{ homelab_dir }} && docker compose up -d --force-recreate caddy
+
+- name: Validate the Caddyfile inside the running Caddy container
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ homelab_dir }}"
+    files:
+      - compose.yaml
+    service: caddy
+    argv:
+      - caddy
+      - validate
+      - --config
+      - /etc/caddy/Caddyfile
+      - --adapter
+      - caddyfile
+  changed_when: false

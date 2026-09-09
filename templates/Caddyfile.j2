@@ -32,3 +32,12 @@
         reverse_proxy budget:8000
     }
 }
+
+# Home Assistant, reached over the tailnet: Caddy terminates the public TLS
+# and re-encrypts to Tailscale Serve on the Home Assistant device. Serve only
+# answers for its MagicDNS name, so the Host header is rewritten to match.
+{{ home_domain }} {
+    reverse_proxy https://{{ home_assistant_upstream }} {
+        header_up Host {{ home_assistant_upstream }}
+    }
+}

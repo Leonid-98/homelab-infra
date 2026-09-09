@@ -1,0 +1,143 @@
+---
+# Tailscale runs natively on the Ubuntu host, not in the Compose project: the
+# Droplet joins the tailnet so Caddy can reach Home Assistant privately. The
+# public surface does not change — no Funnel, no inbound firewall port
+# (tailscaled dials out over UDP 41641 and falls back to DERP over 443).
+# Authentication is the only step that may need a human: see the README
+# section "Home Assistant remote access".
+
+- name: Read Debian package architecture for Tailscale repository
+  ansible.builtin.command: dpkg --print-architecture
+  register: tailscale_dpkg_arch
+  changed_when: false
+
+- name: Create APT keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Tailscale publishes one keyring per Ubuntu release; the Droplet is Noble, so
+# ansible_distribution_release picks noble.noarmor.gpg, the same file the
+# official install instructions fetch.
+- name: Install Tailscale repository signing key
+  ansible.builtin.get_url:
+    url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg"
+    dest: /etc/apt/keyrings/tailscale.gpg
+    owner: root
+    group: root
+    mode: "0644"
+
+# The official installer drops a one-line tailscale.list; leaving it in place
+# next to the deb822 file would make apt read the same suite twice.
+- name: Remove legacy Tailscale APT list
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/tailscale.list
+    state: absent
+
+- name: Configure official Tailscale APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/tailscale.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: https://pkgs.tailscale.com/stable/ubuntu
+      Suites: {{ ansible_distribution_release }}
+      Components: main
+      Architectures: {{ tailscale_dpkg_arch.stdout }}
+      Signed-By: /etc/apt/keyrings/tailscale.gpg
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Ensure tailscaled is enabled and running
+  ansible.builtin.systemd_service:
+    name: tailscaled
+    enabled: true
+    state: started
+
+# BackendState is "Running" once the node is authenticated and connected;
+# "NeedsLogin" on a fresh install. The command exits non-zero in that case,
+# hence failed_when: false.
+- name: Read Tailscale backend state
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_status_json
+  changed_when: false
+  failed_when: false
+
+- name: Record Tailscale backend state
+  ansible.builtin.set_fact:
+    tailscale_backend_state: >-
+      {{ ((tailscale_status_json.stdout or '{}') | from_json).BackendState | default('unknown') }}
+
+# Runs only on a host that is not yet in the tailnet and only when the
+# operator put an auth key in the gitignored secrets.local.yml. The key is
+# never written to disk on the server; --timeout keeps a bad key from
+# blocking the play forever.
+- name: Join the tailnet with the auth key from secrets.local.yml
+  ansible.builtin.command:
+    argv:
+      - tailscale
+      - up
+      - "--auth-key={{ tailscale_auth_key }}"
+      - --timeout=120s
+  when:
+    - tailscale_backend_state != 'Running'
+    - tailscale_auth_key | default('') | length > 0
+  no_log: true
+  register: tailscale_up
+
+- name: Re-read Tailscale backend state after joining
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_status_json
+  changed_when: false
+  failed_when: false
+  when: tailscale_up is not skipped
+
+- name: Record Tailscale backend state after joining
+  ansible.builtin.set_fact:
+    tailscale_backend_state: >-
+      {{ ((tailscale_status_json.stdout or '{}') | from_json).BackendState | default('unknown') }}
+  when: tailscale_up is not skipped
+
+# home.leonid98.eu is only as good as this host's tailnet membership, so a
+# half-configured node stops the play here with the two ways to finish.
+- name: Refuse to continue while this host is not joined to the tailnet
+  ansible.builtin.assert:
+    that:
+      - tailscale_backend_state == 'Running'
+    fail_msg: >-
+      Tailscale is installed but this host is not connected to the tailnet
+      (state: {{ tailscale_backend_state }}). Either run `sudo tailscale up`
+      on the server and finish the login in a browser, or set
+      tailscale_auth_key in secrets.local.yml, then re-run site.yml.
+
+- name: Verify tailscaled is active
+  ansible.builtin.command: systemctl is-active tailscaled
+  changed_when: false
+
+- name: Read tailnet status
+  ansible.builtin.command: tailscale status
+  register: tailscale_status
+  changed_when: false
+
+- name: Show tailnet status
+  ansible.builtin.debug:
+    msg: "{{ tailscale_status.stdout_lines }}"
+
+- name: Verify the Home Assistant MagicDNS name resolves on this host
+  ansible.builtin.command: getent hosts {{ home_assistant_upstream }}
+  changed_when: false
+
+# Same request Caddy will make: HTTPS to Tailscale Serve, certificate checked.
+- name: Verify Home Assistant answers over the tailnet
+  ansible.builtin.uri:
+    url: "https://{{ home_assistant_upstream }}/"
+    status_code: 200

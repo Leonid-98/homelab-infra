@@ -47,9 +47,10 @@ homelab_network_subnet: "172.19.0.0/16"
 # access".
 home_assistant_upstream: homeassistant.tail9607f6.ts.net
 
-# Master switch for home.leonid98.eu. false = the Caddy site is not rendered
-# and the tailnet checks against Home Assistant are skipped; Tailscale on the
-# Droplet itself stays installed and joined either way.
+# Master switch for home.leonid98.eu. false = tasks/tailscale.yml is skipped
+# entirely (nothing else on the host needs the tailnet; a fresh VM gets no
+# Tailscale, an existing install is left alone) and the Caddy site is not
+# rendered.
 #
 # Currently false since 2026-09-11: the Tailscale add-on on Home Assistant is
 # disabled, so nothing answers behind the MagicDNS name. Flip to true and run

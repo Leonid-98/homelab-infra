@@ -4,7 +4,8 @@
 # public surface does not change — no Funnel, no inbound firewall port
 # (tailscaled dials out over UDP 41641 and falls back to DERP over 443).
 # Authentication is the only step that may need a human: see the README
-# section "Home Assistant remote access".
+# section "Home Assistant remote access". The whole file runs only while
+# home_assistant_enabled is true (see the import in playbooks/site.yml).
 
 - name: Read Debian package architecture for Tailscale repository
   ansible.builtin.command: dpkg --print-architecture
@@ -132,18 +133,12 @@
   ansible.builtin.debug:
     msg: "{{ tailscale_status.stdout_lines }}"
 
-# The two Home Assistant checks are skipped while home_assistant_enabled is
-# false (inventory/group_vars/all.yml): as of 2026-09-11 the Tailscale add-on
-# on the Home Assistant device is disabled, so nothing answers behind the
-# MagicDNS name and the Caddy site is not rendered either.
 - name: Verify the Home Assistant MagicDNS name resolves on this host
   ansible.builtin.command: getent hosts {{ home_assistant_upstream }}
   changed_when: false
-  when: home_assistant_enabled
 
 # Same request Caddy will make: HTTPS to Tailscale Serve, certificate checked.
 - name: Verify Home Assistant answers over the tailnet
   ansible.builtin.uri:
     url: "https://{{ home_assistant_upstream }}/"
     status_code: 200
-  when: home_assistant_enabled

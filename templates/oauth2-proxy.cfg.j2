@@ -18,6 +18,18 @@ whitelist_domains = [".{{ domain }}"]
 client_id = "{{ google_oauth_client_id }}"
 client_secret_file = "/secrets/google_client_secret"
 
+# Not the default "_oauth2_proxy". Before cookie_domains was set, oauth2-proxy
+# issued a HOST-ONLY cookie on budget.leonid98.eu; that cookie is still in
+# browsers, predates the current cookie_secret, and is sent in preference to
+# the domain-wide one. oauth2-proxy detects it as invalid and tries to drop
+# it, but its deletion header carries Domain=.leonid98.eu and therefore
+# cannot touch a host-only cookie -- so budget looped on sign-in forever
+# while food, which never had such a cookie, was fine. Renaming makes the
+# stale cookie invisible instead of requiring every browser to be cleaned by
+# hand. The CSRF cookie follows this name, so the stale _oauth2_proxy_csrf is
+# retired with it. Changing this value signs everyone out once.
+cookie_name = "_homelab_session"
+
 cookie_secret_file = "/secrets/cookie_secret"
 cookie_secure = true
 cookie_httponly = true

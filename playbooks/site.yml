@@ -8,16 +8,22 @@
       - "{{ playbook_dir }}/../secrets.local.example.yml"
 
   handlers:
+    # Every handler carries tags: always. Tags only exempt a handler from
+    # --tags filtering; it still runs solely when notified. Without it a
+    # narrow run (--tags ssh, --tags homelab, --tags monitoring) would
+    # change a file and never restart the service that reads it.
     - name: Validate SSH configuration
       ansible.builtin.command: /usr/sbin/sshd -t
       changed_when: false
       listen: reload ssh
+      tags: always
 
     - name: Reload SSH
       ansible.builtin.service:
         name: ssh
         state: reloaded
       listen: reload ssh
+      tags: always
 
     # The Caddyfile is a single-file bind mount, attached to the container by
     # inode. Ansible replaces the file atomically (new inode), so a restart or
@@ -33,6 +39,7 @@
         services:
           - caddy
       listen: recreate caddy
+      tags: always
 
     - name: Restart oauth2-proxy
       community.docker.docker_compose_v2:
@@ -43,10 +50,8 @@
         services:
           - oauth2-proxy
       listen: restart oauth2-proxy
+      tags: always
 
-    # tags: always only exempts these from --tags filtering; a handler still
-    # runs solely when notified. Without it, `--tags monitoring` would change
-    # a unit file and never restart the service.
     - name: Restart Node Exporter
       ansible.builtin.systemd_service:
         name: node-exporter
@@ -73,18 +78,25 @@
   tasks:
     - name: Configure users and SSH keys
       ansible.builtin.import_tasks: ../tasks/users.yml
+      tags: users
 
     - name: Install Docker Engine
       ansible.builtin.import_tasks: ../tasks/docker.yml
+      tags: docker
 
-    # Before the Compose project: Caddy's home.leonid98.eu upstream lives in
-    # the tailnet, and the tasks stop early if this host has not joined it.
+    # Only while Home Assistant remote access is on: nothing else on the host
+    # uses the tailnet, so with home_assistant_enabled false the whole file is
+    # skipped (a fresh VM gets no Tailscale, an existing install is left alone).
+    # Placed before the Compose project because Caddy's home.leonid98.eu
+    # upstream lives in the tailnet; the tasks stop if the host has not joined.
     - name: Join the Tailscale network
       ansible.builtin.import_tasks: ../tasks/tailscale.yml
       tags: tailscale
+      when: home_assistant_enabled
 
     - name: Configure homelab Compose project
       ansible.builtin.import_tasks: ../tasks/homelab.yml
+      tags: homelab
 
     - name: Configure host monitoring stack
       ansible.builtin.import_tasks: ../tasks/monitoring.yml
@@ -92,3 +104,4 @@
 
     - name: Harden SSH after replacement users and keys exist
       ansible.builtin.import_tasks: ../tasks/ssh.yml
+      tags: ssh

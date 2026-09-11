@@ -194,6 +194,7 @@
   ansible.builtin.command: grep -qE '^FOOD_TAG=' {{ homelab_dir }}/.env
   register: food_tag_present
   changed_when: false
+  check_mode: false
   failed_when: food_tag_present.rc not in [0, 1]
 
 - name: Add initial food release tag
@@ -260,6 +261,7 @@
     chdir: "{{ homelab_dir }}"
   register: compose_ps
   changed_when: false
+  check_mode: false
 
 - name: Show Compose project status
   ansible.builtin.debug:
@@ -285,6 +287,7 @@
       - /etc/caddy/Caddyfile
   register: caddyfile_container
   changed_when: false
+  check_mode: false
 
 - name: Verify the Caddy container sees the current Caddyfile
   ansible.builtin.assert:
@@ -308,3 +311,4 @@
       - --adapter
       - caddyfile
   changed_when: false
+  check_mode: false

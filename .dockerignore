@@ -1,0 +1,7 @@
+# The Semaphore image is built with this directory as its context (see
+# semaphore/compose.yaml), so keep everything but the collection pin out of
+# the build context.
+.git
+private/
+secrets.local.yml
+semaphore/.env

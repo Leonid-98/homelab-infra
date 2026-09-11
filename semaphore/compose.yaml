@@ -1,0 +1,70 @@
+# Local-only Semaphore GUI for this repo. Run by hand from this directory:
+#   docker compose up -d      ->   http://127.0.0.1:3000
+#   docker compose down
+#
+# It is a convenience layer. The laptop command in the README
+#   ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass \
+#     playbooks/site.yml
+# stays the recovery path and must keep working unchanged.
+services:
+  semaphore:
+    build:
+      context: ..
+      dockerfile: semaphore/Dockerfile
+      args:
+        SEMAPHORE_VERSION: ${SEMAPHORE_VERSION}
+    image: homelab-semaphore:${SEMAPHORE_VERSION}
+    container_name: homelab-semaphore
+    restart: unless-stopped
+    ports:
+      # Loopback only: not on the LAN, not on the corporate network.
+      - "127.0.0.1:3000:3000"
+    environment:
+      # --- Semaphore itself. The embedded backend (no database sidecar),
+      # because nothing irreplaceable lives here: playbooks, inventory and
+      # secrets are all on the laptop, and recovery is `down -v; up -d`
+      # plus re-entering one key and five templates.
+      # sqlite is the only embedded dialect server-wrapper accepts; it puts
+      # database.sqlite under SEMAPHORE_DB_PATH, on the named volume below.
+      SEMAPHORE_DB_DIALECT: sqlite
+      SEMAPHORE_DB_PATH: /var/lib/semaphore
+      SEMAPHORE_CONFIG_PATH: /etc/semaphore
+      SEMAPHORE_PORT: "3000"
+      SEMAPHORE_ADMIN: ${SEMAPHORE_ADMIN}
+      SEMAPHORE_ADMIN_NAME: ${SEMAPHORE_ADMIN_NAME}
+      SEMAPHORE_ADMIN_EMAIL: ${SEMAPHORE_ADMIN_EMAIL}
+      SEMAPHORE_ADMIN_PASSWORD: ${SEMAPHORE_ADMIN_PASSWORD}
+      # Decrypts the SSH key in the key store. Never change it once a key
+      # is stored.
+      SEMAPHORE_ACCESS_KEY_ENCRYPTION: ${SEMAPHORE_ACCESS_KEY_ENCRYPTION}
+
+      # No ANSIBLE_* variables here on purpose. Semaphore does NOT pass the
+      # container environment to the ansible-playbook process it spawns —
+      # measured, not assumed: with ANSIBLE_SSH_ARGS set here, ssh ignored
+      # the known_hosts mount below and wrote its own file. They live in the
+      # Semaphore Environment object named "homelab" instead, which is
+      # attached to every template. See README, "Semaphore (local GUI)".
+    volumes:
+      # Semaphore's own state. Named volumes, not bind mounts: the image
+      # runs as a non-root uid and a macOS bind mount hits ownership
+      # problems on the bolt file.
+      - semaphore-data:/var/lib/semaphore
+      - semaphore-config:/etc/semaphore
+
+      # Git source for the Semaphore repository file:///repo.
+      - ${HOMELAB_REPO}:/repo:ro
+
+      # Real secrets, injected per template with -e @<path>. Mounted
+      # OUTSIDE the clone directory, which Semaphore wipes and recreates.
+      - ${HOMELAB_REPO}/secrets.local.yml:/run/homelab/secrets.local.yml:ro
+      - ${HOMELAB_BECOME_PASS_FILE}:/run/homelab/become_pass:ro
+      - ${HOME}/.ssh/known_hosts:/run/homelab/known_hosts:ro
+
+      # Writable: playbooks/backup.yml fetches to the controller, which here
+      # is this container. Without this mount a backup would land in the
+      # ephemeral clone and be thrown away on the next restart.
+      - ${HOMELAB_REPO}/private:/run/homelab/private
+
+volumes:
+  semaphore-data:
+  semaphore-config:

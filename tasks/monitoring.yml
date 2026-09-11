@@ -19,6 +19,7 @@
   register: node_exporter_installed
   changed_when: false
   failed_when: false
+  check_mode: false
 
 # Downloading and unpacking only when the pinned version is missing keeps
 # normal runs offline-cheap; the release archive is verified against the
@@ -94,6 +95,7 @@
   register: prometheus_installed
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: Install pinned Prometheus release
   when: >-
@@ -188,6 +190,7 @@
   ansible.builtin.command: dpkg --print-architecture
   register: grafana_dpkg_arch
   changed_when: false
+  check_mode: false
 
 - name: Create APT keyring directory
   ansible.builtin.file:

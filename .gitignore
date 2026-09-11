@@ -12,3 +12,5 @@ github_actions_deploy*
 *.pem
 *.key
 .DS_Store
+semaphore/.env
+semaphore/data/

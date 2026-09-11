@@ -18,7 +18,7 @@ It manages only what is currently used on the VM:
 - Tailscale on the host and the `home.leonid98.eu` reverse proxy to Home
   Assistant over the tailnet
 
-It deliberately does **not** include Terraform, Semaphore, Authelia, databases, or Raspberry Pi configuration yet. Add those when they become real parts of the homelab.
+It deliberately does **not** include Terraform, Authelia, databases, or Raspberry Pi configuration yet. Add those when they become real parts of the homelab. Semaphore is here, but only as a laptop-local GUI over these same playbooks (see [Semaphore](#semaphore-local-gui)) — nothing about the Droplet depends on it.
 
 ## Repository layout
 
@@ -35,6 +35,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 ├── playbooks/
 │   ├── bootstrap.yml
 │   ├── backup.yml
+│   ├── deploy.yml
 │   └── site.yml
 ├── tasks/
 │   ├── users.yml
@@ -55,9 +56,13 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 │   ├── prometheus.yml.j2
 │   ├── grafana.ini.j2
 │   └── sshd-hardening.conf.j2
-└── files/ssh/
-    ├── leonid.pub.example
-    └── deploy.pub.example
+├── files/ssh/
+│   ├── leonid.pub
+│   └── deploy.pub
+└── semaphore/           # laptop-local GUI, see "Semaphore (local GUI)"
+    ├── compose.yaml
+    ├── Dockerfile
+    └── .env.example
 ```
 
 ## Controller requirements
@@ -88,7 +93,7 @@ Before using Ansible, create the DigitalOcean VM and configure the external netw
 - DNS: `leonid98.eu` A record -> Droplet IP
 - DNS: `www` CNAME -> `leonid98.eu`
 - DNS: `budget` CNAME -> `leonid98.eu` (or an A record to the Droplet IP)
-- DNS: `home` A record -> Droplet IP (currently `home.leonid98.eu A 46.101.99.191`)
+- DNS: `home` A record -> Droplet IP (currently `home.leonid98.eu A 178.62.201.121`)
 - DigitalOcean Cloud Firewall inbound: TCP 22, 80, 443 only (Tailscale needs
   no inbound rule)
 - verify and add the new VM SSH host key to your local `known_hosts`
@@ -344,9 +349,10 @@ unchanged (22, 80, 443). Tailscale itself needs no inbound firewall rule:
 `home_assistant_enabled` in `inventory/group_vars/all.yml` is the master
 switch and is currently **`false`** (since 2026-09-11): the Tailscale add-on
 on Home Assistant is disabled, so nothing answers behind the MagicDNS name.
-While the flag is false, `site.yml` leaves the `home.leonid98.eu` site out of
-the Caddyfile and skips the two Home Assistant checks; Tailscale on the
-Droplet itself stays installed and joined, and the DNS record stays in place.
+While the flag is false, `site.yml` skips `tasks/tailscale.yml` entirely (a
+fresh VM gets no Tailscale, an existing install is left untouched) and leaves
+the `home.leonid98.eu` site out of the Caddyfile; the DNS record stays in
+place.
 
 To re-enable: turn the add-on back on, set the flag to `true`, run
 `site.yml` (Caddy is recreated with the site and obtains its certificate),
@@ -423,7 +429,7 @@ DNS is not managed by this repo (see the bootstrap section); the record was
 created by hand in the DNS provider:
 
 ```text
-home.leonid98.eu   A   46.101.99.191
+home.leonid98.eu   A   178.62.201.121
 ```
 
 ### Verification
@@ -650,11 +656,173 @@ Evaluation itself was proven with a throwaway rule (`vector(1)`, last value
 No contact point is configured yet, so the alert currently only changes state
 in the Grafana UI — nothing is delivered anywhere.
 
-## Semaphore later
+## Semaphore (local GUI)
 
-Semaphore does not need a different Ansible layout. If/when you add it, point a Semaphore repository at this Git repo, configure the Droplet inventory/SSH credentials, and create a task template for `playbooks/site.yml`.
+A Semaphore container on the laptop turns the routine jobs — apply, dry-run a
+config change, roll a service back, pull backups — into buttons at
+`http://127.0.0.1:3000`. It runs nowhere near the Droplet and holds nothing
+irreplaceable.
 
-Keep direct `ansible-playbook` execution working from your laptop so Semaphore remains a convenience layer rather than a recovery dependency.
+Keep direct `ansible-playbook` execution working from your laptop so Semaphore
+remains a convenience layer rather than a recovery dependency. Everything below
+is designed around that: Semaphore reads the same playbooks, the same
+`inventory/hosts.yml` and the same `secrets.local.yml` the terminal does, and
+changes nothing on the Droplet that the terminal workflow does not also change.
+
+### Start and stop
+
+```sh
+cd semaphore
+cp .env.example .env      # first time only, then fill it in
+docker compose up -d      # http://127.0.0.1:3000
+docker compose down
+```
+
+Port 3000 is bound to `127.0.0.1`, so the GUI is not on the LAN and not on the
+corporate network.
+
+Collections are a two-layer story. `semaphore/Dockerfile` installs
+`requirements.yml` into the image, overriding the older `community.docker` the
+base image bundles in its Ansible venv. Semaphore then runs `ansible-galaxy`
+itself against the clone's `requirements.yml` on a template's **first** run,
+into a per-template home that takes precedence — so the first run of each
+template reaches `galaxy.ansible.com`, and later runs do not. If that is ever
+unwelcome, delete the root `requirements.yml` from the clone's branch and the
+baked layer takes over.
+
+### It runs your last commit, not your working tree
+
+Semaphore clones the repository as `file:///repo` from a read-only bind mount
+of this directory. `git clone` reads **committed content on `main`**, so an
+edit you have not committed is invisible to the GUI. No `git push` is needed —
+the clone never leaves the laptop.
+
+```text
+edit  →  ansible-playbook --check --diff (terminal)  →  git commit  →  Run
+```
+
+This will surprise you exactly once, when you change a template and the GUI
+keeps rendering the old one.
+
+### Where each secret lives
+
+| Secret | Where | How it reaches Ansible |
+|---|---|---|
+| App secrets (`secrets.local.yml`) | This directory, gitignored | Bind-mounted to `/run/homelab/secrets.local.yml`; templates pass `-e @/run/homelab/secrets.local.yml` |
+| `leonid`'s sudo password | `~/.config/homelab/become_pass`, mode 0600 | Bind-mounted; `ANSIBLE_BECOME_PASSWORD_FILE` — Ansible reads the file itself, so it reaches no Semaphore field, no CLI arg and no task log |
+| SSH key | Semaphore's key store, encrypted with `SEMAPHORE_ACCESS_KEY_ENCRYPTION` | Written to a per-task temp file |
+
+The gitignored `secrets.local.yml` is **not** in the clone, so `site.yml` falls
+through to `secrets.local.example.yml` and its empty values would trip the
+assert in `tasks/homelab.yml`. The `-e @` argument is what prevents that:
+`--extra-vars` outranks `vars_files`, so the example file still loads and every
+value is immediately shadowed. Use the `@file` form, not `-e key=value` — the
+file form parses YAML, so `oauth2_proxy_allowed_emails` stays a list instead of
+being flattened to a string that passes the length assert and then feeds
+oauth2-proxy garbage.
+
+The sudo password stays a real password: there is no NOPASSWD rule for
+`leonid`, and `tasks/ssh.yml` asserts he has a usable one before hardening.
+That second factor behind `PasswordAuthentication no` is not worth trading for
+GUI convenience.
+
+### Setup in the GUI
+
+One-time, after the first `docker compose up -d`:
+
+- **Key Store** → SSH Key, login `leonid`, paste `~/.ssh/id_ed25519`.
+- **Repository** → `file:///repo`, branch `main`, the key above.
+- **Inventory** → type File, path `inventory/hosts.yml`, the key above.
+- **Environment** → one named `homelab`, whose ENV section carries the
+  Ansible settings and is attached to every template:
+
+  ```json
+  {
+    "ANSIBLE_HOST_KEY_CHECKING": "True",
+    "ANSIBLE_SSH_ARGS": "-C -o ControlMaster=auto -o ControlPersist=60s -o UserKnownHostsFile=/run/homelab/known_hosts",
+    "ANSIBLE_BECOME_PASSWORD_FILE": "/run/homelab/become_pass"
+  }
+  ```
+
+  They belong here rather than in `semaphore/compose.yaml` because Semaphore
+  does **not** pass the container environment to the `ansible-playbook`
+  process it spawns. That was measured: with `ANSIBLE_SSH_ARGS` set in
+  compose, ssh ignored the mounted `known_hosts` and wrote its own file; with
+  it set here, it uses the mount. `ANSIBLE_SSH_ARGS` replaces Ansible's
+  defaults, which is why `ControlMaster`/`ControlPersist` are repeated —
+  dropping them makes every run several times slower.
+
+Then five templates:
+
+| Template | Playbook | CLI args |
+|---|---|---|
+| site — full apply | `playbooks/site.yml` | `-e @/run/homelab/secrets.local.yml` |
+| site — monitoring only | `playbooks/site.yml` | `--tags monitoring -e @/run/homelab/secrets.local.yml` |
+| site — config check | `playbooks/site.yml` | `--check --diff --tags homelab,ssh -e @/run/homelab/secrets.local.yml` |
+| backup | `playbooks/backup.yml` | `-e budget_data_backup_dir=/run/homelab/private/budget-data -e food_data_backup_dir=/run/homelab/private/food-data` |
+| deploy / rollback | `playbooks/deploy.yml` | none, plus required survey variables `deploy_service` and `deploy_tag` |
+
+**The backup overrides are not optional.** `playbooks/backup.yml` uses `fetch`,
+which writes to the controller — under Semaphore that is the container, and the
+default `{{ playbook_dir }}/../private/…` resolves inside the ephemeral clone.
+Without the overrides the run reports success and the backup is thrown away on
+the next restart. The compose file mounts `private/` read-write so the files
+land where the terminal workflow puts them; verify on the host after the first
+backup run, because this is the one failure mode that looks like success.
+
+### What `--check` can and cannot do
+
+The read-only probes across `tasks/` carry `check_mode: false`, so
+`--check --diff` works — in the GUI and in the terminal. It is a genuine
+pre-flight for configuration changes.
+
+It is not a general dry run. `tasks/monitoring.yml` is a
+download → unarchive → copy chain: on a converged host the version guard
+short-circuits it, but bump `node_exporter_version` or `prometheus_version` and
+`get_url` reports "would download" while `unarchive` then fails on the tarball
+that was never fetched. That is inherent to check mode over a provisioner, and
+it is why the config-check template scopes itself to `--tags homelab,ssh`.
+
+### Rolling a service back
+
+`playbooks/deploy.yml` carries a service name and an image tag to the
+root-owned `/usr/local/sbin/deploy-app` — the same wrapper application CI
+calls. It adds no authority of its own: the wrapper's `*_TAG` allowlist,
+Compose service check and `flock` are still the gate, and the playbook connects
+as `leonid` with become rather than as the `deploy` user, whose private key
+lives only in GitHub Actions.
+
+```sh
+ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass \
+  playbooks/deploy.yml -e deploy_service=budget -e deploy_tag=v1.0.7
+```
+
+Find the tag to roll back to in `/srv/homelab/.env` on the host, or in the app
+repo's GHCR package.
+
+### Trade-off: Semaphore holds your personal key
+
+The key in the key store is `~/.ssh/id_ed25519` — the same identity used for
+GitHub and everything else behind the 1Password agent. Revoking Semaphore's
+access therefore means rotating that identity. If that ever becomes
+uncomfortable, the upgrade is a dedicated key: `ssh-keygen` a new one, commit
+the public half as `files/ssh/semaphore.pub`, and make leonid's
+`authorized_keys` in `tasks/users.yml` a two-line block. Removing that line and
+re-running `site.yml` then revokes Semaphore alone.
+
+### Recovery
+
+Nothing irreplaceable lives in Semaphore. Playbooks, inventory and secrets are
+all in this directory; Semaphore holds a repository URL, an inventory pointer,
+one key and five templates.
+
+```sh
+cd semaphore && docker compose down -v && docker compose up -d
+```
+
+Then re-enter the key and the templates — about ten minutes. The one value
+worth not losing is `SEMAPHORE_ACCESS_KEY_ENCRYPTION` in `semaphore/.env`:
+change it and the stored key becomes undecryptable.
 
 ## Adding an app
 

@@ -3,6 +3,7 @@
   ansible.builtin.command: getent shadow {{ admin_user }}
   register: admin_shadow
   changed_when: false
+  check_mode: false
   no_log: true
 
 # Hardening disables root SSH and password logins; if the administrator has
@@ -30,6 +31,7 @@
 - name: Read SSH host public keys
   ansible.builtin.shell: cat /etc/ssh/ssh_host_*.pub
   changed_when: false
+  check_mode: false
   register: ssh_host_keys
 
 - name: Show known_hosts lines for the DEPLOY_KNOWN_HOSTS GitHub variable

@@ -1,0 +1,54 @@
+---
+# Deploy or roll back one application service by calling the root-owned
+# wrapper that CI already uses. Every piece of deployment logic (pull, the
+# .env rewrite under flock, `compose up -d --no-deps`) lives in
+# /usr/local/sbin/deploy-app; this playbook only carries the arguments there.
+# It exists so the Semaphore GUI can offer "roll back <service> to <tag>"
+# as a survey form (see semaphore/README section in README.md).
+#
+#   ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass \
+#     playbooks/deploy.yml -e deploy_service=budget -e deploy_tag=v1.0.7
+#
+# Connects as the administrator with become, not as the deploy user: the
+# private half of files/ssh/deploy.pub lives only in GitHub Actions, and
+# minting another key into the CI path would widen the blast radius of the
+# one account that is deliberately group-less and restricted.
+- name: Deploy or roll back one application service
+  hosts: homelab
+  become: true
+  gather_facts: false
+
+  # Empty defaults so a bare run fails at the assert below with a readable
+  # message instead of a Jinja undefined error. Survey answers and -e
+  # override them.
+  vars:
+    deploy_service: ""
+    deploy_tag: ""
+
+  tasks:
+    # Mirrors the wrapper's own regexes so a bad value fails here rather than
+    # as a bare exit code 2 from deploy-app.
+    - name: Validate deployment inputs
+      ansible.builtin.assert:
+        that:
+          - deploy_service is match('^[a-z0-9][a-z0-9-]{0,62}$')
+          - deploy_tag is match('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+        fail_msg: >-
+          Set deploy_service (a Compose service with a *_TAG entry in
+          {{ homelab_dir }}/.env, for example budget or food) and deploy_tag
+          (an image tag that exists in GHCR, for example v1.0.7).
+
+    # argv takes a list, so there is no shell and nothing in the values can
+    # become a metacharacter. The wrapper's own gates stay the real control:
+    # the *_TAG allowlist, the Compose service check and the flock.
+    - name: Run the deployment wrapper
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/deploy-app
+          - "{{ deploy_service }}"
+          - "{{ deploy_tag }}"
+      register: deploy_result
+
+    - name: Show wrapper output
+      ansible.builtin.debug:
+        var: deploy_result.stdout_lines

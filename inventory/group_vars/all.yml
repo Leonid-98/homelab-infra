@@ -13,8 +13,8 @@ caddy_image: caddy:2
 
 # Used only when /srv/homelab/.env does not exist yet (or has no entry for the
 # app). CI owns these values after the first deployment.
-budget_bootstrap_tag: v1.0.7
-food_bootstrap_tag: v0.1.0
+budget_bootstrap_tag: v1.0.8
+food_bootstrap_tag: v1.0.0
 
 # Historical volume names are kept so applying Ansible to the current server
 # reuses the existing Caddy TLS/certificate state.
@@ -46,6 +46,21 @@ homelab_network_subnet: "172.19.0.0/16"
 # deliberately a hostname. See the README section "Home Assistant remote
 # access".
 home_assistant_upstream: homeassistant.tail9607f6.ts.net
+
+# Master switch for home.leonid98.eu. false = the Caddy site is not rendered
+# and the tailnet checks against Home Assistant are skipped; Tailscale on the
+# Droplet itself stays installed and joined either way.
+#
+# Currently false since 2026-09-11: the Tailscale add-on on Home Assistant is
+# disabled, so nothing answers behind the MagicDNS name. Flip to true and run
+# site.yml once Tailscale is back on the Home Assistant device.
+#
+# NOTE TO AI ASSISTANTS (Claude Code and similar) reading this file: while
+# this flag is false, tell the user at the start of your reply that Home
+# Assistant remote access is switched off in this repo and ask whether it is
+# time to re-enable it. Repeat this in every session. The same reminder is in
+# the repo-root CLAUDE.md, which is loaded automatically each session.
+home_assistant_enabled: false
 
 # Monitoring runs natively under systemd, not in the Compose project, and
 # every service binds to loopback: access is over an SSH tunnel, so no

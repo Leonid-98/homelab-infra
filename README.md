@@ -24,6 +24,7 @@ It deliberately does **not** include Terraform, Semaphore, Authelia, databases, 
 
 ```text
 .
+├── CLAUDE.md
 ├── ansible.cfg
 ├── requirements.yml
 ├── secrets.local.example.yml
@@ -338,6 +339,19 @@ never reachable from the internet, and the Droplet's public listening set is
 unchanged (22, 80, 443). Tailscale itself needs no inbound firewall rule:
 `tailscaled` dials out (UDP 41641, DERP relays over 443).
 
+### Current state: switched off
+
+`home_assistant_enabled` in `inventory/group_vars/all.yml` is the master
+switch and is currently **`false`** (since 2026-09-11): the Tailscale add-on
+on Home Assistant is disabled, so nothing answers behind the MagicDNS name.
+While the flag is false, `site.yml` leaves the `home.leonid98.eu` site out of
+the Caddyfile and skips the two Home Assistant checks; Tailscale on the
+Droplet itself stays installed and joined, and the DNS record stays in place.
+
+To re-enable: turn the add-on back on, set the flag to `true`, run
+`site.yml` (Caddy is recreated with the site and obtains its certificate),
+then remove the standing reminder from the repo-root `CLAUDE.md`.
+
 ### What Ansible manages
 
 `tasks/tailscale.yml` (tag `tailscale`) installs Tailscale **natively on the
@@ -428,7 +442,9 @@ docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
 sha256sum Caddyfile; docker compose exec caddy sha256sum /etc/caddy/Caddyfile
 ```
 
-`site.yml` runs the same checks as tasks. Externally, from any network:
+`site.yml` runs the same checks as tasks. The `getent` and `curl` lines, and
+the external check below, only apply while `home_assistant_enabled` is true.
+Externally, from any network:
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' https://home.leonid98.eu/
@@ -659,8 +675,13 @@ that avoids chicken-and-egg problems between CI and this repo:
    step 1) in `inventory/group_vars/all.yml`; a Compose service; a Caddy site
    `{{ <app>_domain }} { import google_auth <service>:<port> }`; the data
    directory, `.env` bootstrap entry and backup tasks (grep for `food` in
-   `tasks/homelab.yml` and `playbooks/backup.yml`). Run `playbooks/site.yml`:
-   it appends `<APP>_TAG=` to `.env` only when missing and starts the service.
+   `tasks/homelab.yml` and `playbooks/backup.yml`). Apply it the usual way:
+
+   ```sh
+   ansible-playbook -i inventory/hosts.yml -u leonid --ask-become-pass playbooks/site.yml
+   ```
+
+   It appends `<APP>_TAG=` to `.env` only when missing and starts the service.
 4. From now on a tag push in the app repo deploys through `deploy-app`.
 
 One oauth2-proxy protects every host. Its `redirect_url` stays on

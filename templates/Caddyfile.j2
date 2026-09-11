@@ -43,6 +43,8 @@
     import google_auth food:8000
 }
 
+{# Rendered only while home_assistant_enabled is true (group_vars/all.yml). #}
+{% if home_assistant_enabled %}
 # Home Assistant, reached over the tailnet: Caddy terminates the public TLS
 # and re-encrypts to Tailscale Serve on the Home Assistant device. Serve only
 # answers for its MagicDNS name, so the Host header is rewritten to match.
@@ -51,3 +53,4 @@
         header_up Host {{ home_assistant_upstream }}
     }
 }
+{% endif %}

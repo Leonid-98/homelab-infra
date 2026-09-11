@@ -9,10 +9,18 @@
     # reachable without authentication.
     handle /oauth2/* {
         reverse_proxy oauth2-proxy:4180 {
-            # oauth2-proxy needs X-Real-IP and X-Forwarded-{Proto,Host,Uri};
-            # reverse_proxy sets X-Forwarded-{For,Proto,Host} by itself.
+            # reverse_proxy sets X-Forwarded-{For,Proto,Host} by itself; only
+            # X-Real-IP has to be added.
+            #
+            # X-Forwarded-Uri is deliberately NOT set here. With reverse_proxy
+            # mode on, oauth2-proxy derives the post-login redirect from it,
+            # and on this route it would be oauth2-proxy's own URL. On the
+            # callback that is "/oauth2/callback?state=...&code=...", which it
+            # rejects ("not an absolute or relative URL", director.go:85),
+            # failing the sign-in. The forward_auth block below still sets the
+            # header, which is where it belongs: there it carries the URI of
+            # the request actually being authorised.
             header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-Uri {uri}
         }
     }
 

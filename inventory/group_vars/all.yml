@@ -4,15 +4,17 @@ deploy_user: deploy
 homelab_dir: /srv/homelab
 domain: leonid98.eu
 budget_domain: "budget.{{ domain }}"
+food_domain: "food.{{ domain }}"
 home_domain: "home.{{ domain }}"
 
 # Image used by the Compose project and by the pre-install Caddyfile check, so
 # the file is always validated by the same Caddy that will serve it.
 caddy_image: caddy:2
 
-# Used only when /srv/homelab/.env does not exist yet.
-# CI owns this value after the first deployment.
+# Used only when /srv/homelab/.env does not exist yet (or has no entry for the
+# app). CI owns these values after the first deployment.
 budget_bootstrap_tag: v1.0.7
+food_bootstrap_tag: v0.1.0
 
 # Historical volume names are kept so applying Ansible to the current server
 # reuses the existing Caddy TLS/certificate state.
@@ -81,3 +83,4 @@ grafana_listen_port: 3000
 # here; override at run time to restore from any other backup:
 #   ansible-playbook ... -e budget_data_backup_dir=/path/to/backup
 budget_data_backup_dir: "{{ playbook_dir }}/../private/budget-data"
+food_data_backup_dir: "{{ playbook_dir }}/../private/food-data"

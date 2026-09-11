@@ -2,7 +2,9 @@
     respond "Hello from {{ domain }}" 200
 }
 
-{{ budget_domain }} {
+# Google sign-in in front of a private app: `import google_auth <upstream>`.
+# One oauth2-proxy serves every host; its cookie spans *.{{ domain }}.
+(google_auth) {
     # oauth2-proxy's own endpoints (sign_in, callback, sign_out, ...) must be
     # reachable without authentication.
     handle /oauth2/* {
@@ -29,8 +31,16 @@
             }
         }
 
-        reverse_proxy budget:8000
+        reverse_proxy {args[0]}
     }
+}
+
+{{ budget_domain }} {
+    import google_auth budget:8000
+}
+
+{{ food_domain }} {
+    import google_auth food:8000
 }
 
 # Home Assistant, reached over the tailnet: Caddy terminates the public TLS

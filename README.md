@@ -9,7 +9,7 @@ It manages only what is currently used on the VM:
 - SSH hardening
 - Docker Engine + Docker Compose plugin
 - `/srv/homelab`
-- Caddy + `budget` + `oauth2-proxy` Compose services
+- Caddy + `budget` + `food` + `oauth2-proxy` Compose services
 - Google OAuth protection for `budget.leonid98.eu`
 - existing Caddy Docker volumes
 - root-owned generic `deploy-app` command used by application CI
@@ -155,7 +155,7 @@ sudo -n /usr/local/sbin/deploy-app budget v0.1.0
 
 `deploy-app` derives `BUDGET_TAG` from the service name, validates the service/tag, requires the matching `*_TAG` variable to already exist in the root-managed `.env`, locks concurrent deployments, pulls only that service, atomically updates only its tag, and recreates only that service.
 
-Adding a future app such as `blog` requires its Compose service and a root-managed `BLOG_TAG=...` entry in `.env`; the deployment script itself does not need another app-specific branch. Infrastructure services without a corresponding `*_TAG` entry cannot be deployed through this command.
+Adding a future app such as `blog` requires its Compose service and a root-managed `BLOG_TAG=...` entry in `.env`; the deployment script itself does not need another app-specific branch. The meal planner (`food`, github.com/Leonid-98/meal-planner, `food.leonid98.eu`) was added exactly this way; see [Adding an app](#adding-an-app) for the order of operations. Infrastructure services without a corresponding `*_TAG` entry cannot be deployed through this command.
 
 ## Google OAuth for budget.leonid98.eu
 
@@ -639,3 +639,34 @@ in the Grafana UI — nothing is delivered anywhere.
 Semaphore does not need a different Ansible layout. If/when you add it, point a Semaphore repository at this Git repo, configure the Droplet inventory/SSH credentials, and create a task template for `playbooks/site.yml`.
 
 Keep direct `ansible-playbook` execution working from your laptop so Semaphore remains a convenience layer rather than a recovery dependency.
+
+## Adding an app
+
+What it took to add `food` (github.com/Leonid-98/meal-planner), in the order
+that avoids chicken-and-egg problems between CI and this repo:
+
+1. **App repo.** Copy `release.yml` from budget-app, change the image name and
+   the service name in `deploy-app <service> "$image_tag"`. Add the same
+   Actions secret (`DEPLOY_SSH_KEY`) and variables (`DEPLOY_KNOWN_HOSTS`,
+   `DEPLOY_USER`, `DEPLOY_HOST`) as budget-app. Push a tag: the `build` job
+   pushes `ghcr.io/leonid-98/<image>:<tag>`; the `deploy` job fails once with
+   `Service is not CI-deployable`, because the server does not know the
+   service yet. Make the GHCR package **public** (Packages → package →
+   Package settings → Change visibility): the server pulls anonymously.
+2. **DNS.** `A` record `<app>.leonid98.eu` → the Droplet. Caddy fetches the
+   certificate on the first request.
+3. **This repo.** `<app>_domain` and `<app>_bootstrap_tag` (the tag built in
+   step 1) in `inventory/group_vars/all.yml`; a Compose service; a Caddy site
+   `{{ <app>_domain }} { import google_auth <service>:<port> }`; the data
+   directory, `.env` bootstrap entry and backup tasks (grep for `food` in
+   `tasks/homelab.yml` and `playbooks/backup.yml`). Run `playbooks/site.yml`:
+   it appends `<APP>_TAG=` to `.env` only when missing and starts the service.
+4. From now on a tag push in the app repo deploys through `deploy-app`.
+
+One oauth2-proxy protects every host. Its `redirect_url` stays on
+`budget.leonid98.eu`, so the Google client needs no new redirect URI; the
+session and CSRF cookies are set for `.leonid98.eu` (`cookie_domains`) and the
+post-login redirect to another subdomain is allowed by `whitelist_domains`.
+Signing in on one app signs in on all of them. If a login ever loops on a new
+host, the fallback is to add `https://<host>/oauth2/callback` to the Google
+client and drop `redirect_url` so oauth2-proxy derives it per host.

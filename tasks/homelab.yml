@@ -143,14 +143,64 @@
     - private_budget_data.stat.exists
     - budget_data_contents.matched == 0
 
+# Same seeding rules for the meal planner's data directory.
+- name: Check for local food data backup
+  ansible.builtin.stat:
+    path: "{{ food_data_backup_dir }}"
+  delegate_to: localhost
+  become: false
+  register: private_food_data
+
+- name: Create food data directory
+  ansible.builtin.file:
+    path: "{{ homelab_dir }}/food/data"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Check whether food data is already populated
+  ansible.builtin.find:
+    paths: "{{ homelab_dir }}/food/data"
+  register: food_data_contents
+  when: private_food_data.stat.exists
+
+- name: Seed food data from local backup
+  ansible.builtin.copy:
+    src: "{{ food_data_backup_dir }}/"
+    dest: "{{ homelab_dir }}/food/data"
+    owner: root
+    group: root
+    mode: "0600"
+    directory_mode: "0700"
+  when:
+    - private_food_data.stat.exists
+    - food_data_contents.matched == 0
+
 - name: Create initial release environment if missing
   ansible.builtin.copy:
-    content: "BUDGET_TAG={{ budget_bootstrap_tag }}\n"
+    content: |
+      BUDGET_TAG={{ budget_bootstrap_tag }}
+      FOOD_TAG={{ food_bootstrap_tag }}
     dest: "{{ homelab_dir }}/.env"
     owner: root
     group: root
     mode: "0600"
     force: false
+
+# An app added after .env was created gets its bootstrap entry appended once;
+# an existing entry is CI-owned and must never be reset to the bootstrap tag.
+- name: Check whether the food release tag is already present
+  ansible.builtin.command: grep -qE '^FOOD_TAG=' {{ homelab_dir }}/.env
+  register: food_tag_present
+  changed_when: false
+  failed_when: food_tag_present.rc not in [0, 1]
+
+- name: Add initial food release tag
+  ansible.builtin.lineinfile:
+    path: "{{ homelab_dir }}/.env"
+    line: "FOOD_TAG={{ food_bootstrap_tag }}"
+  when: food_tag_present.rc == 1
 
 - name: Enforce release environment ownership and permissions
   ansible.builtin.file:

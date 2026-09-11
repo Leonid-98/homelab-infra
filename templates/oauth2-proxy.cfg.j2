@@ -7,7 +7,13 @@ http_address = "0.0.0.0:4180"
 reverse_proxy = true
 trusted_proxy_ips = ["{{ homelab_network_subnet }}"]
 
+# One OAuth callback for every protected host: the Google client only needs
+# this redirect URI. The session (and CSRF) cookie is set for the whole
+# domain, so signing in on one app also signs in on the others, and the
+# post-login redirect back to another subdomain is allowed by the whitelist.
 redirect_url = "https://{{ budget_domain }}/oauth2/callback"
+cookie_domains = [".{{ domain }}"]
+whitelist_domains = [".{{ domain }}"]
 
 client_id = "{{ google_oauth_client_id }}"
 client_secret_file = "/secrets/google_client_secret"
@@ -29,5 +35,5 @@ skip_provider_button = true
 upstreams = ["static://202"]
 
 # Expose X-Auth-Request-Email on /oauth2/auth responses so Caddy's
-# copy_headers can forward the signed-in account to the budget app.
+# copy_headers can forward the signed-in account to the apps.
 set_xauthrequest = true

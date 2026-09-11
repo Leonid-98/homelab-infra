@@ -5,15 +5,16 @@
 
 
   tasks:
-    - name: Copy application data with budget stopped
+    - name: Copy application data with the apps stopped
       block:
-        - name: Stop budget for a consistent SQLite copy
+        - name: Stop budget and food for a consistent SQLite copy
           community.docker.docker_compose_v2:
             project_src: "{{ homelab_dir }}"
             files:
               - compose.yaml
             services:
               - budget
+              - food
             state: stopped
 
         - name: Enumerate budget data files
@@ -31,12 +32,29 @@
           loop: "{{ budget_data_files.files }}"
           loop_control:
             label: "{{ item.path }}"
+
+        - name: Enumerate food data files
+          ansible.builtin.find:
+            paths: "{{ homelab_dir }}/food/data"
+            recurse: true
+            file_type: file
+          register: food_data_files
+
+        - name: Fetch food data files
+          ansible.builtin.fetch:
+            src: "{{ item.path }}"
+            dest: "{{ food_data_backup_dir }}/{{ item.path | relpath(homelab_dir ~ '/food/data') }}"
+            flat: true
+          loop: "{{ food_data_files.files }}"
+          loop_control:
+            label: "{{ item.path }}"
       always:
-        - name: Start budget again
+        - name: Start budget and food again
           community.docker.docker_compose_v2:
             project_src: "{{ homelab_dir }}"
             files:
               - compose.yaml
             services:
               - budget
+              - food
             state: present

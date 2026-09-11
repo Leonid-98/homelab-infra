@@ -11,6 +11,18 @@ services:
       BUDGET_USER1_EMAIL: "{{ budget_user1_email }}"
       BUDGET_USER2_EMAIL: "{{ budget_user2_email }}"
 
+  # Meal planner (github.com/Leonid-98/meal-planner), same two people as the
+  # budget app, so it maps the same Google accounts to its two users.
+  food:
+    image: ghcr.io/leonid-98/meal-planner:${FOOD_TAG:?FOOD_TAG is required}
+    restart: unless-stopped
+    volumes:
+      - ./food/data:/data
+    environment:
+      IDENTITY_HEADER: X-Auth-Request-Email
+      FOOD_USER1_EMAIL: "{{ budget_user1_email }}"
+      FOOD_USER2_EMAIL: "{{ budget_user2_email }}"
+
   oauth2-proxy:
     image: {{ oauth2_proxy_image }}
     restart: unless-stopped
